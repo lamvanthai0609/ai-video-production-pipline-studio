@@ -1,0 +1,177 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  getSystemStatus,
+  getAppSettings,
+  updateAppSettings,
+  openFolderInExplorer,
+  getTTSStatus,
+  startTTSService,
+  stopTTSService,
+  getTTSModels,
+  getTTSModelSpeakers,
+  getTTSOutputsInfo,
+  clearTTSOutputs,
+  getTTSLogs,
+  clearTTSLogs,
+} from '../../service/api.js';
+import { queryKeys } from './queryKeys.js';
+import { IAppSettings, ITTSModelItem } from '../../interface/index.js';
+
+export const useSystemStatusQuery = (options?: { refetchInterval?: number | false }) => {
+  return useQuery({
+    queryKey: queryKeys.system.status,
+    queryFn: async () => {
+      const res = await getSystemStatus();
+      return res.data;
+    },
+    refetchInterval: options?.refetchInterval ?? 15000,
+  });
+};
+
+export const useAppSettingsQuery = () => {
+  return useQuery({
+    queryKey: queryKeys.system.settings,
+    queryFn: async () => {
+      const res = await getAppSettings();
+      return res.data;
+    },
+  });
+};
+
+export const useUpdateAppSettingsMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (data: Partial<IAppSettings>) => {
+      const res = await updateAppSettings(data);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.system.settings });
+      queryClient.invalidateQueries({ queryKey: queryKeys.system.status });
+    },
+  });
+};
+
+export const useOpenFolderMutation = () => {
+  return useMutation({
+    mutationFn: async (folderPath: string) => {
+      const res = await openFolderInExplorer(folderPath);
+      return res.data;
+    },
+  });
+};
+
+// TTS Microservice Hooks
+export const useTTSStatusQuery = (options?: { refetchInterval?: number | false }) => {
+  return useQuery({
+    queryKey: queryKeys.tts.status,
+    queryFn: async () => {
+      const res = await getTTSStatus();
+      return res.data;
+    },
+    refetchInterval: options?.refetchInterval ?? 5000,
+  });
+};
+
+export const useStartTTSMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (mode: 'bat' | 'docker' = 'bat') => {
+      const res = await startTTSService(mode);
+      return res.data;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tts.status });
+    },
+  });
+};
+
+export const useStopTTSMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await stopTTSService();
+      return res.data;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tts.status });
+    },
+  });
+};
+
+export const useTTSModelsQuery = (enabled = true) => {
+  return useQuery({
+    queryKey: queryKeys.tts.models,
+    queryFn: async () => {
+      const res = await getTTSModels();
+      const payload = res.data as any;
+      if (Array.isArray(payload)) return payload as ITTSModelItem[];
+      if (payload && Array.isArray(payload.models)) return payload.models as ITTSModelItem[];
+      return [];
+    },
+    enabled,
+    staleTime: 60000,
+  });
+};
+
+export const useTTSSpeakersQuery = (modelName?: string, enabled = true) => {
+  return useQuery({
+    queryKey: ['tts', 'speakers', modelName || ''],
+    queryFn: async () => {
+      if (!modelName) return [];
+      const res = await getTTSModelSpeakers(modelName);
+      return res.data.speakers || [];
+    },
+    enabled: Boolean(modelName) && enabled,
+    staleTime: 60000,
+  });
+};
+
+export const useTTSOutputsInfoQuery = () => {
+  return useQuery({
+    queryKey: queryKeys.tts.outputsInfo,
+    queryFn: async () => {
+      const res = await getTTSOutputsInfo();
+      return res.data;
+    },
+    staleTime: 5000,
+  });
+};
+
+export const useClearTTSOutputsMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await clearTTSOutputs();
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tts.outputsInfo });
+    },
+  });
+};
+
+export const useTTSLogsQuery = (options?: { refetchInterval?: number | false; enabled?: boolean }) => {
+  return useQuery({
+    queryKey: queryKeys.tts.logs,
+    queryFn: async () => {
+      const res = await getTTSLogs();
+      return res.data.logs || [];
+    },
+    refetchInterval: options?.refetchInterval ?? 2000,
+    enabled: options?.enabled ?? true,
+  });
+};
+
+export const useClearTTSLogsMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await clearTTSLogs();
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tts.logs });
+    },
+  });
+};

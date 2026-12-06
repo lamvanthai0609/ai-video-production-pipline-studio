@@ -1,0 +1,264 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Light mode palette (Modern clean industrial/studio) */
+  --studio-950: 241 245 249; /* #f1f5f9 slate-100 */
+  --studio-900: 255 255 255; /* #ffffff white */
+  --studio-850: 248 250 252; /* #f8fafc slate-50 */
+  --studio-800: 226 232 240; /* #e2e8f0 slate-200 */
+  --studio-700: 203 213 225; /* #cbd5e1 slate-300 */
+  --studio-600: 148 163 184; /* #94a3b8 slate-400 */
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --scrollbar-track: rgba(226, 232, 240, 0.7);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.5);
+}
+
+.dark {
+  /* Antigravity Dark Palette (Obsidian / Neutral Charcoal) */
+  --studio-950: 9 9 11;      /* #09090b - Main canvas */
+  --studio-900: 15 15 18;    /* #0f0f12 - Sidebar & elevated panels */
+  --studio-850: 21 21 26;    /* #15151a - Cards & secondary surfaces */
+  --studio-800: 34 34 40;    /* #222228 - Borders & subtle dividers */
+  --studio-700: 50 50 58;    /* #32323a - Active/hover borders */
+  --studio-600: 74 74 84;    /* #4a4a54 - Muted accents */
+
+  --text-primary: #f4f4f5;
+  --text-secondary: #d4d4d8;
+  --text-muted: #8e8e98;
+  --scrollbar-track: rgba(15, 15, 18, 0.7);
+  --scrollbar-thumb: rgba(63, 63, 70, 0.65);
+}
+
+@layer base {
+  body {
+    background-color: rgb(var(--studio-950));
+    color: var(--text-primary);
+    @apply antialiased font-sans transition-colors duration-150;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  input, select, textarea, button {
+    @apply tracking-tight;
+  }
+}
+
+/* Light mode specific typography and contrast adjustments (Flat selectors) */
+html:not(.dark) .bg-studio-900 .text-white,
+html:not(.dark) .bg-studio-950 .text-white,
+html:not(.dark) .bg-studio-850 .text-white {
+  color: #0f172a;
+}
+
+html:not(.dark) .bg-studio-900 .text-slate-100,
+html:not(.dark) .bg-studio-950 .text-slate-100,
+html:not(.dark) .bg-studio-900 .text-slate-200,
+html:not(.dark) .bg-studio-950 .text-slate-200 {
+  color: #1e293b;
+}
+
+html:not(.dark) .bg-studio-900 .text-slate-300,
+html:not(.dark) .bg-studio-950 .text-slate-300 {
+  color: #334155;
+}
+
+html:not(.dark) .bg-studio-900 .text-slate-400,
+html:not(.dark) .bg-studio-950 .text-slate-400 {
+  color: #64748b;
+}
+
+/* Form controls in light mode */
+html:not(.dark) input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html:not(.dark) select,
+html:not(.dark) textarea {
+  color: #0f172a !important;
+}
+
+html:not(.dark) input::placeholder,
+html:not(.dark) textarea::placeholder {
+  color: #94a3b8 !important;
+}
+
+/* Preserve crisp white text on colored buttons and active accents */
+html:not(.dark) button.bg-indigo-600,
+html:not(.dark) button.bg-indigo-700,
+html:not(.dark) button.bg-purple-600,
+html:not(.dark) button.bg-emerald-600,
+html:not(.dark) button.bg-rose-600,
+html:not(.dark) button[class*="from-indigo-600"],
+html:not(.dark) button[class*="bg-indigo-600"],
+html:not(.dark) [class*="bg-indigo-600"] .text-white,
+html:not(.dark) [class*="bg-purple-600"] .text-white,
+html:not(.dark) [class*="bg-emerald-600"] .text-white,
+html:not(.dark) [class*="bg-rose-600"] .text-white,
+html:not(.dark) .bg-indigo-600 span,
+html:not(.dark) .bg-indigo-600 svg {
+  color: #ffffff !important;
+  fill: currentColor;
+}
+
+/* Preserve status pill text colors */
+html:not(.dark) .text-emerald-400 {
+  color: #059669 !important;
+}
+html:not(.dark) .text-amber-400 {
+  color: #d97706 !important;
+}
+html:not(.dark) .text-rose-400,
+html:not(.dark) .text-red-400 {
+  color: #dc2626 !important;
+}
+html:not(.dark) .text-sky-400 {
+  color: #0284c7 !important;
+}
+html:not(.dark) .text-indigo-400 {
+  color: #4f46e5 !important;
+}
+html:not(.dark) .text-purple-400 {
+  color: #7c3aed !important;
+}
+
+/* Antigravity luminous hairline border & top-right frost shimmer */
+.dark .bg-studio-900.border,
+.dark .bg-studio-850.border,
+.dark .bg-studio-900[class*="border-studio-"],
+.dark .bg-studio-850[class*="border-studio-"] {
+  border-color: rgba(255, 255, 255, 0.11);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='80' viewBox='0 0 140 80'%3E%3Cg fill='%23ffffff'%3E%3Ccircle cx='128' cy='8' r='0.9' opacity='0.38'/%3E%3Ccircle cx='116' cy='14' r='0.7' opacity='0.28'/%3E%3Ccircle cx='134' cy='21' r='0.8' opacity='0.32'/%3E%3Ccircle cx='105' cy='7' r='0.6' opacity='0.22'/%3E%3Ccircle cx='122' cy='28' r='0.65' opacity='0.24'/%3E%3Ccircle cx='96' cy='18' r='0.55' opacity='0.18'/%3E%3Ccircle cx='131' cy='39' r='0.6' opacity='0.20'/%3E%3Ccircle cx='112' cy='34' r='0.5' opacity='0.15'/%3E%3Ccircle cx='88' cy='10' r='0.5' opacity='0.14'/%3E%3Ccircle cx='125' cy='17' r='0.55' opacity='0.26'/%3E%3Ccircle cx='101' cy='27' r='0.45' opacity='0.14'/%3E%3Ccircle cx='136' cy='12' r='0.55' opacity='0.30'/%3E%3C/g%3E%3C/svg%3E"),
+    radial-gradient(150px 88px at 100% 0%, rgba(255, 255, 255, 0.08), rgba(210, 220, 255, 0.025) 48%, transparent 78%);
+  background-repeat: no-repeat;
+  background-position: top right, top right;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.09),
+    inset -1px 0 0 0 rgba(255, 255, 255, 0.045),
+    0 10px 28px -14px rgba(0, 0, 0, 0.85);
+}
+
+.dark .bg-studio-900.border:hover,
+.dark .bg-studio-850.border:hover,
+.dark .bg-studio-900[class*="border-studio-"]:hover,
+.dark .bg-studio-850[class*="border-studio-"]:hover {
+  border-color: rgba(255, 255, 255, 0.19);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset -1px 0 0 0 rgba(255, 255, 255, 0.07),
+    0 12px 32px -12px rgba(0, 0, 0, 0.9);
+}
+
+.dark .bg-studio-950[class*="border-studio-800"],
+.dark .bg-studio-950.border {
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+
+.dark .border-studio-800 {
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+/* Antigravity Monochrome / Obsidian-Graphite Accent Overrides (replaces blue/indigo/purple in dark mode) */
+.dark input[type="checkbox"],
+.dark input[type="radio"] {
+  accent-color: #52525b;
+  color-scheme: dark;
+}
+
+/* Primary action buttons, active sidebar items & logo icon */
+.dark .bg-indigo-600,
+.dark .bg-indigo-700,
+.dark .bg-purple-600,
+.dark .bg-purple-700,
+.dark [class*="from-indigo-600"],
+.dark [class*="from-sky-500"][class*="to-indigo-600"] {
+  background-color: #1f1f25 !important;
+  background-image: linear-gradient(180deg, #27272f 0%, #1a1a20 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  color: #f4f4f5 !important;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
+    0 4px 14px -4px rgba(0, 0, 0, 0.75) !important;
+}
+
+.dark .bg-indigo-600:hover,
+.dark .bg-indigo-700:hover,
+.dark .bg-purple-600:hover,
+.dark .bg-purple-700:hover,
+.dark [class*="hover:bg-indigo-500"]:hover,
+.dark [class*="from-indigo-600"]:hover {
+  background-color: #2a2a33 !important;
+  background-image: linear-gradient(180deg, #32323c 0%, #22222a 100%) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+}
+
+/* Progress bars & solid indigo/blue fills */
+.dark .bg-indigo-500,
+.dark .bg-blue-500,
+.dark .bg-blue-600 {
+  background-color: #a1a1aa !important;
+  background-image: linear-gradient(90deg, #71717a 0%, #e4e4e7 100%) !important;
+}
+
+.dark .bg-indigo-400 {
+  background-color: #d4d4d8 !important;
+}
+
+/* Translucent accent badges, pills & active sub-tabs */
+.dark [class*="bg-indigo-500/"],
+.dark [class*="bg-indigo-600/"],
+.dark [class*="bg-indigo-900/"],
+.dark [class*="bg-indigo-950"],
+.dark [class*="bg-purple-500/"],
+.dark [class*="bg-purple-600/"],
+.dark [class*="bg-sky-500/"] {
+  background-color: rgba(255, 255, 255, 0.07) !important;
+  background-image: none !important;
+}
+
+.dark [class*="border-indigo-"],
+.dark [class*="border-purple-"],
+.dark [class*="border-sky-"] {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+.dark [class*="shadow-indigo-"],
+.dark [class*="shadow-purple-"] {
+  --tw-shadow-color: rgba(0, 0, 0, 0.65) !important;
+}
+
+/* Accent text & icons */
+.dark .text-indigo-200,
+.dark .text-indigo-300,
+.dark .text-indigo-400,
+.dark .text-purple-300,
+.dark .text-purple-400,
+.dark .text-sky-400 {
+  color: #d4d4d8 !important;
+}
+
+.dark [class*="group-hover:text-indigo-"]:hover,
+.dark .group:hover [class*="group-hover:text-indigo-"] {
+  color: #ffffff !important;
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(99, 102, 241, 0.7);
+}

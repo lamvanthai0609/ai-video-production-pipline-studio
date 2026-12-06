@@ -1,0 +1,63 @@
+{
+  "name": "ai-video-production-pipeline-studio",
+  "version": "1.0.0",
+  "description": "AI Video Production Pipeline Studio - Local desktop-oriented end-to-end video creation workflow",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "install:all": "npm install && npm --prefix client install && npm --prefix services/main install",
+    "dev": "concurrently -n \"MAIN,CLIENT\" -c \"blue,green\" \"npm --prefix services/main run dev\" \"npm --prefix client run dev\"",
+    "start": "concurrently -n \"MAIN,CLIENT\" -c \"blue,green\" \"npm --prefix services/main run start\" \"npm --prefix client run preview\"",
+    "build": "npm --prefix services/main run build && npm --prefix client run build",
+    "electron:start": "electron .",
+    "electron:build": "yarn build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.aivideostudio.pipeline",
+    "productName": "AI Video Production Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "services/main/dist",
+        "to": "services/main/dist"
+      },
+      {
+        "from": "services/main/node_modules",
+        "to": "services/main/node_modules"
+      },
+      {
+        "from": "services/main/package.json",
+        "to": "services/main/package.json"
+      },
+      {
+        "from": "client/dist",
+        "to": "client/dist"
+      },
+      {
+        "from": ".env",
+        "to": ".env"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}

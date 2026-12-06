@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  tts-service:
+    build: .
+    container_name: tts_microservice
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./outputs:/app/outputs
+      - tts_models_cache:/root/.local/share/tts
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  tts_models_cache:

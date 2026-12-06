@@ -1,0 +1,16 @@
+import dotenv from 'dotenv';
+import path from 'path';
+
+// Load .env from root first, fallback to current dir
+dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
+dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+
+export const CONFIG = {
+  PORT: process.env.PORT ? parseInt(process.env.PORT, 10) : 5000,
+  CLIENT_URL: process.env.CLIENT_URL || 'http://localhost:5173',
+  MONGODB_URI: process.env.MONGODB_URI || 'mongodb://localhost:27017/ai_video_studio',
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
+  DEFAULT_GEMINI_MODEL: process.env.DEFAULT_GEMINI_MODEL || 'gemini-3.5-flash',
+  DEFAULT_PROJECTS_ROOT_DIR: process.env.DEFAULT_PROJECTS_ROOT_DIR || 'D:/YouTube_Projects',
+};

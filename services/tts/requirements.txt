@@ -1,0 +1,14 @@
+# Core dependencies for TTS Microservice
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.12
+pydantic>=2.0.0
+soundfile>=0.12.0
+numpy>=1.24.3
+pysbd>=0.3.4
+six>=1.16.0
+coqui-tts>=0.28.0
+
+# VieNeu-TTS support (Vietnamese High Quality TTS)
+transformers==4.57.6
+vieneu>=3.8.0

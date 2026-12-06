@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+release/
+.vite/
+*.tsbuildinfo
+
+# Python / TTS service
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+services/tts/outputs/
+services/tts/data/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+scratch/
+
+# Heavy local binaries (keep bin/README.md)
+bin/*.exe
+
+# Local IDE, OS & AI tool caches
+.codegraph/
+.vscode/
+.claude/
+.codex/
+.gemini/
+.DS_Store
+Thumbs.db
+Desktop.ini
