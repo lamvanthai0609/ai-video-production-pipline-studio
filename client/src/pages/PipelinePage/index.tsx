@@ -4,9 +4,12 @@ import {
   activeProjectIdAtom,
   projectSearchQueryAtom,
   projectTypeFilterAtom,
+  projectLabelFilterAtom,
+  projectScriptTemplateFilterAtom,
   projectStatusFilterAtom,
   projectSortOptionAtom,
   isProjectTypeManagerOpenAtom,
+  isProjectLabelManagerOpenAtom,
   isCreateProjectOpenAtom,
 } from '../../atoms/index.js';
 import {
@@ -18,11 +21,15 @@ import {
   useProjectsQuery,
   useProjectQuery,
   useProjectTypesQuery,
+  useProjectLabelsQuery,
+  usePromptsQuery,
   useSrtInfoQuery,
   useAuditScenesQuery,
   useSyncProjectMutation,
   useRecreateProjectFolderMutation,
   useToggleStepVerificationMutation,
+  useUpdateProjectLabelsMutation,
+  useUpdateProjectScriptTemplateMutation,
   useDeleteProjectMutation,
   useOpenFolderMutation,
   useUploadAudioMutation,
@@ -40,6 +47,9 @@ import { CapCutEditorModal } from '../../components/CapCutEditorModal/index.js';
 import { FolderRecoveryModal } from '../../components/FolderRecoveryModal/index.js';
 import { Step2TTSModal } from '../../components/Step2TTSModal/index.js';
 import { ProjectTypeManagerModal } from '../../components/ProjectTypeManagerModal/index.js';
+import { ProjectLabelManagerModal } from '../../components/ProjectLabelManagerModal/index.js';
+import { extractProjectLabelIds } from '../../components/ProjectLabelBadge/index.js';
+import { extractProjectScriptTemplateId } from '../../components/ProjectScriptBadge/index.js';
 import { CreateProjectModal } from '../../components/CreateProjectModal/index.js';
 
 import { ProjectListView } from './ProjectListView.js';
@@ -59,10 +69,17 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
   const [globalActiveProjectId, setGlobalActiveProjectId] = useAtom(activeProjectIdAtom);
   const [searchQuery, setSearchQuery] = useAtom(projectSearchQueryAtom);
   const [filterProjectType, setFilterProjectType] = useAtom(projectTypeFilterAtom);
+  const [filterProjectLabel, setFilterProjectLabel] = useAtom(projectLabelFilterAtom);
+  const [filterScriptTemplate, setFilterScriptTemplate] = useAtom(
+    projectScriptTemplateFilterAtom
+  );
   const [filterStatus, setFilterStatus] = useAtom(projectStatusFilterAtom);
   const [sortOption, setSortOption] = useAtom(projectSortOptionAtom);
   const [isProjectTypeManagerOpen, setIsProjectTypeManagerOpen] = useAtom(
     isProjectTypeManagerOpenAtom
+  );
+  const [isProjectLabelManagerOpen, setIsProjectLabelManagerOpen] = useAtom(
+    isProjectLabelManagerOpenAtom
   );
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useAtom(isCreateProjectOpenAtom);
 
@@ -126,6 +143,8 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
   // 2. Query Hooks
   const { data: projects = [], isLoading: isLoadingProjects } = useProjectsQuery();
   const { data: projectTypes = [] } = useProjectTypesQuery();
+  const { data: projectLabels = [] } = useProjectLabelsQuery();
+  const { data: scriptTemplates = [] } = usePromptsQuery('SCRIPT');
 
   const { data: projectDetailData } = useProjectQuery(
     viewMode === 'detail' && selectedProjectId ? selectedProjectId : null
@@ -149,6 +168,8 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
   const syncProjectMutation = useSyncProjectMutation();
   const recreateFolderMutation = useRecreateProjectFolderMutation();
   const toggleVerifyMutation = useToggleStepVerificationMutation();
+  const updateProjectLabelsMutation = useUpdateProjectLabelsMutation();
+  const updateProjectScriptTemplateMutation = useUpdateProjectScriptTemplateMutation();
   const deleteProjectMutation = useDeleteProjectMutation();
   const openFolderMutation = useOpenFolderMutation();
   const uploadAudioMutation = useUploadAudioMutation();
@@ -172,6 +193,24 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
               ? p.projectTypeId._id || p.projectTypeId.code
               : p.projectTypeId;
           if (typeId !== filterProjectType) return false;
+        }
+
+        if (filterProjectLabel !== 'all') {
+          const pLabelIds = extractProjectLabelIds(p.labelIds);
+          if (filterProjectLabel === 'unlabeled') {
+            if (pLabelIds.length > 0) return false;
+          } else if (!pLabelIds.includes(filterProjectLabel)) {
+            return false;
+          }
+        }
+
+        if (filterScriptTemplate !== 'all') {
+          const pScriptId = extractProjectScriptTemplateId(p.scriptPromptTemplateId);
+          if (filterScriptTemplate === 'unassigned') {
+            if (pScriptId) return false;
+          } else if (pScriptId !== filterScriptTemplate) {
+            return false;
+          }
         }
 
         const { completed, total } = calculateCompletedSteps(p);
@@ -198,7 +237,15 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
         }
         return 0;
       });
-  }, [projects, searchQuery, filterProjectType, filterStatus, sortOption]);
+  }, [
+    projects,
+    searchQuery,
+    filterProjectType,
+    filterProjectLabel,
+    filterScriptTemplate,
+    filterStatus,
+    sortOption,
+  ]);
 
   // 4. Handle initialProjectId
   useEffect(() => {
@@ -264,6 +311,20 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
       });
     } catch (err: any) {
       console.error('Toggle verify error:', err);
+    }
+  };
+
+  const handleUpdateProjectScriptTemplate = async (
+    projectId: string,
+    scriptPromptTemplateId: string | null
+  ) => {
+    try {
+      await updateProjectScriptTemplateMutation.mutateAsync({
+        id: projectId,
+        scriptPromptTemplateId,
+      });
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Không thể cập nhật kịch bản cho dự án');
     }
   };
 
@@ -367,6 +428,14 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
     }
   };
 
+  const handleUpdateProjectLabels = async (projectId: string, labelIds: string[]) => {
+    try {
+      await updateProjectLabelsMutation.mutateAsync({ id: projectId, labelIds });
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Không thể cập nhật label cho dự án');
+    }
+  };
+
   const handleCopyPrompt = (index: string, promptText: string) => {
     navigator.clipboard.writeText(promptText);
     setCopiedPromptIndex(index);
@@ -381,6 +450,8 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
           projects={projects}
           filteredProjects={filteredProjects}
           projectTypes={projectTypes}
+          projectLabels={projectLabels}
+          scriptTemplates={scriptTemplates}
           isLoadingProjects={isLoadingProjects}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
@@ -388,15 +459,22 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
           setFilterStatus={setFilterStatus}
           filterProjectType={filterProjectType}
           setFilterProjectType={setFilterProjectType}
+          filterProjectLabel={filterProjectLabel}
+          setFilterProjectLabel={setFilterProjectLabel}
+          filterScriptTemplate={filterScriptTemplate}
+          setFilterScriptTemplate={setFilterScriptTemplate}
           sortOption={sortOption}
           setSortOption={setSortOption}
           syncingProjectId={syncingProjectId}
           onOpenCreateProject={() => setIsCreateProjectOpen(true)}
           onOpenTypeManager={() => setIsProjectTypeManagerOpen(true)}
+          onOpenLabelManager={() => setIsProjectLabelManagerOpen(true)}
           onOpenDetail={handleOpenDetail}
           onQuickSync={handleQuickSync}
           onOpenFolder={(e, path) => handleOpenFolder(e, path)}
           onDeleteProject={handleDeleteProject}
+          onUpdateProjectLabels={handleUpdateProjectLabels}
+          onUpdateProjectScriptTemplate={handleUpdateProjectScriptTemplate}
         />
       )}
 
@@ -405,6 +483,8 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
         <ProjectDetailView
           currentProject={currentProject}
           projects={projects}
+          projectLabels={projectLabels}
+          scriptTemplates={scriptTemplates}
           selectedProjectId={selectedProjectId}
           folderMissing={folderMissing}
           muxSuccessNotice={muxSuccessNotice}
@@ -420,6 +500,8 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
             setGlobalActiveProjectId(id);
             if (onSelectProject) onSelectProject(id);
           }}
+          onUpdateLabels={handleUpdateProjectLabels}
+          onUpdateScriptTemplate={handleUpdateProjectScriptTemplate}
           onOpenCreateProject={() => setIsCreateProjectOpen(true)}
           onManualSync={handleManualSync}
           onOpenFolder={(e) => handleOpenFolder(e)}
@@ -449,12 +531,21 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
         onClose={() => setIsProjectTypeManagerOpen(false)}
       />
 
+      <ProjectLabelManagerModal
+        isOpen={isProjectLabelManagerOpen}
+        onClose={() => setIsProjectLabelManagerOpen(false)}
+      />
+
       <CreateProjectModal
         isOpen={isCreateProjectOpen}
         onClose={() => setIsCreateProjectOpen(false)}
         onOpenTypeManager={() => {
           setIsCreateProjectOpen(false);
           setIsProjectTypeManagerOpen(true);
+        }}
+        onOpenLabelManager={() => {
+          setIsCreateProjectOpen(false);
+          setIsProjectLabelManagerOpen(true);
         }}
         onSuccess={(newProjectId) => {
           setSelectedProjectId(newProjectId);
@@ -489,6 +580,7 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
           onClose={() => setIsScriptGenModalOpen(false)}
           projectId={currentProject._id}
           projectTitle={currentProject.title}
+          defaultTemplateId={extractProjectScriptTemplateId(currentProject.scriptPromptTemplateId)}
           onSuccess={handleManualSync}
         />
       )}

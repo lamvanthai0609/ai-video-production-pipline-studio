@@ -52,11 +52,17 @@ export const StepImagePromptsCard: React.FC<StepImagePromptsCardProps> = ({
                 {stepConfig.name || 'Prompt Render Image Từ SRT (image_prompts.txt)'}
               </h3>
               {completed ? (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 whitespace-nowrap shrink-0">
+                <span
+                  data-testid="step-image-prompts-status"
+                  className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 whitespace-nowrap shrink-0"
+                >
                   {totalExpectedScenes} phân cảnh dự kiến
                 </span>
               ) : (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-400 whitespace-nowrap shrink-0">
+                <span
+                  data-testid="step-image-prompts-status"
+                  className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-400 whitespace-nowrap shrink-0"
+                >
                   Chưa sinh prompt
                 </span>
               )}
@@ -80,6 +86,7 @@ export const StepImagePromptsCard: React.FC<StepImagePromptsCardProps> = ({
           )}
 
           <button
+            data-testid="step-image-prompts-open-btn"
             onClick={onOpenPromptGen}
             disabled={!isSrtCompleted}
             className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-md shadow-purple-600/20 transition-all hover:scale-[1.02] disabled:opacity-50 whitespace-nowrap"

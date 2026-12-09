@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import {
   IVideoProject,
+  IProjectLabel,
+  IPromptTemplate,
   IProjectStepConfig,
   IActiveTtsTask,
   ISrtParseResult,
@@ -15,6 +17,18 @@ import {
 } from '../../lib/interface/index.js';
 import { getMediaStreamUrl } from '../../lib/service/api.js';
 import { ProjectTypeBadge } from '../../components/ProjectTypeBadge/index.js';
+import {
+  ProjectLabelBadge,
+  ProjectLabelPicker,
+  resolveProjectLabels,
+  extractProjectLabelIds,
+} from '../../components/ProjectLabelBadge/index.js';
+import {
+  ProjectScriptBadge,
+  ProjectScriptPicker,
+  resolveProjectScriptTemplate,
+  extractProjectScriptTemplateId,
+} from '../../components/ProjectScriptBadge/index.js';
 import {
   getProjectConfiguredSteps,
   calculateCompletedSteps,
@@ -35,6 +49,8 @@ import { WatermarkRemoverModal } from '../../components/WatermarkRemoverModal/in
 interface ProjectDetailViewProps {
   currentProject: IVideoProject;
   projects: IVideoProject[];
+  projectLabels: IProjectLabel[];
+  scriptTemplates: IPromptTemplate[];
   selectedProjectId: string;
   folderMissing: boolean;
   muxSuccessNotice: string | null;
@@ -46,6 +62,11 @@ interface ProjectDetailViewProps {
   activeTtsTask: IActiveTtsTask | null;
   onBackToList?: () => void;
   onSelectProject: (id: string) => void;
+  onUpdateLabels: (projectId: string, labelIds: string[]) => void;
+  onUpdateScriptTemplate: (
+    projectId: string,
+    scriptPromptTemplateId: string | null
+  ) => void;
   onOpenCreateProject: () => void;
   onManualSync: () => void;
   onOpenFolder: (e?: React.MouseEvent) => void;
@@ -71,6 +92,8 @@ interface ProjectDetailViewProps {
 export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   currentProject,
   projects,
+  projectLabels,
+  scriptTemplates,
   selectedProjectId,
   folderMissing,
   muxSuccessNotice,
@@ -81,6 +104,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   copiedPromptIndex,
   activeTtsTask,
   onSelectProject,
+  onUpdateLabels,
+  onUpdateScriptTemplate,
   onOpenCreateProject,
   onManualSync,
   onOpenFolder,
@@ -105,6 +130,13 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const [isWatermarkModalOpen, setIsWatermarkModalOpen] = useState(false);
   const currentProjectMetrics = calculateCompletedSteps(currentProject);
   const configuredSteps = getProjectConfiguredSteps(currentProject);
+  const resolvedScriptTemplate = resolveProjectScriptTemplate(
+    currentProject.scriptPromptTemplateId,
+    scriptTemplates
+  );
+  const selectedScriptTemplateId = extractProjectScriptTemplateId(
+    currentProject.scriptPromptTemplateId
+  );
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -140,6 +172,30 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
               projectType={currentProject.projectTypeId}
               showStepCount={true}
               className="shrink-0"
+            />
+
+            {/* Project Script Badge & Picker */}
+            {resolvedScriptTemplate && (
+              <ProjectScriptBadge template={resolvedScriptTemplate} size="md" />
+            )}
+            <ProjectScriptPicker
+              selectedId={selectedScriptTemplateId}
+              allTemplates={scriptTemplates}
+              onChange={(nextId) => onUpdateScriptTemplate(currentProject._id, nextId)}
+              buttonLabel="Kịch bản"
+              buttonTitle="Cập nhật kịch bản cho dự án"
+            />
+
+            {/* Project Labels & Picker */}
+            {resolveProjectLabels(currentProject.labelIds, projectLabels).map((lbl) => (
+              <ProjectLabelBadge key={lbl._id} label={lbl} size="md" />
+            ))}
+            <ProjectLabelPicker
+              selectedIds={extractProjectLabelIds(currentProject.labelIds)}
+              allLabels={projectLabels}
+              onChange={(nextIds) => onUpdateLabels(currentProject._id, nextIds)}
+              buttonLabel="Label"
+              buttonTitle="Cập nhật label cho dự án"
             />
           </div>
 
@@ -336,6 +392,9 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             return (
               <StepScenesCard
                 key={stepConfig.key}
+                projectId={currentProject._id}
+                flowProjectId={currentProject.flowProjectId}
+                flowProjectUrl={currentProject.flowProjectUrl}
                 stepNumber={stepNumber}
                 stepConfig={stepConfig}
                 completed={currentProject.steps.step5_scenesFolder.completed}

@@ -57,6 +57,14 @@ export interface IProjectStepConfig {
   isRequired?: boolean;
 }
 
+export interface IProjectLabel {
+  _id: string;
+  name: string;
+  color: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface IProjectType {
   _id: string;
   name: string;
@@ -94,6 +102,10 @@ export interface IVideoProject {
   slug: string;
   folderPath: string;
   projectTypeId?: IProjectType | string;
+  labelIds?: (IProjectLabel | string)[];
+  scriptPromptTemplateId?: IPromptTemplate | string | null;
+  flowProjectId?: string;
+  flowProjectUrl?: string;
   steps: IProjectSteps;
   createdAt: string;
   updatedAt: string;
@@ -135,6 +147,22 @@ export interface IAppSettings {
   projectsRootDir: string;
   geminiModel: string;
   geminiApiKey?: string;
+  imageProvider?: 'mock' | 'google_flow';
+  flowUrl?: string;
+  flowModelName?: string;
+}
+
+export interface IFlowImageStatus {
+  online: boolean;
+  status: 'offline' | 'starting' | 'online' | 'stopping';
+  port: number;
+  busy?: boolean;
+  browser_open?: boolean;
+  current_flow_project_id?: string | null;
+  auth_window_open?: boolean;
+  profile_exists?: boolean;
+  default_flow_url?: string;
+  pid?: number | null;
 }
 
 export interface ISrtCue {

@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { spawn, execSync } from 'child_process';
 import { ISceneItem } from '../types/index.js';
@@ -10,8 +11,17 @@ export interface IBinaryCheckResult {
   ffprobePath: string | null;
 }
 
-// Check local ./bin first, then fallback to system PATH
+export type VideoEncoderType = 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'libx264';
+
+let cachedBinaries: IBinaryCheckResult | null = null;
+let cachedVideoEncoder: VideoEncoderType | null = null;
+let encoderDetectPromise: Promise<VideoEncoderType> | null = null;
+
+// Check local ./bin first, then fallback to system PATH (cached after first lookup)
 export function getBinaries(): IBinaryCheckResult {
+  if (cachedBinaries) {
+    return cachedBinaries;
+  }
   const rootBinDir = path.resolve(process.cwd(), '../../bin');
   const parentBinDir = path.resolve(process.cwd(), '../bin');
   const serverBinDir = path.resolve(process.cwd(), 'bin');
@@ -82,12 +92,14 @@ export function getBinaries(): IBinaryCheckResult {
     }
   }
 
-  return {
+  cachedBinaries = {
     ffmpegAvailable: ffmpegPath !== null,
     ffprobeAvailable: ffprobePath !== null,
     ffmpegPath,
     ffprobePath,
   };
+
+  return cachedBinaries;
 }
 
 // Get media duration in seconds via ffprobe
@@ -168,6 +180,154 @@ function runFfmpegCommand(
   });
 }
 
+function testEncoderAvailable(ffmpegPath: string, encoder: VideoEncoderType): Promise<boolean> {
+  return new Promise((resolve) => {
+    const args = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=black:s=128x128:d=0.04',
+      '-frames:v',
+      '1',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:v',
+      encoder,
+      '-f',
+      'null',
+      '-',
+    ];
+    const proc = spawn(ffmpegPath, args, { stdio: 'ignore' });
+    const timer = setTimeout(() => {
+      try {
+        proc.kill();
+      } catch {
+        // ignore
+      }
+      resolve(false);
+    }, 5000);
+
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      resolve(code === 0);
+    });
+    proc.on('error', () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+}
+
+/**
+ * Detect the best working H.264 hardware encoder once and cache the result.
+ * Falls back safely to CPU libx264 if no GPU encoder works.
+ */
+export async function detectBestVideoEncoder(): Promise<VideoEncoderType> {
+  if (cachedVideoEncoder) return cachedVideoEncoder;
+  if (encoderDetectPromise) return encoderDetectPromise;
+
+  encoderDetectPromise = (async () => {
+    const { ffmpegAvailable, ffmpegPath } = getBinaries();
+    if (!ffmpegAvailable || !ffmpegPath) {
+      cachedVideoEncoder = 'libx264';
+      return cachedVideoEncoder;
+    }
+
+    const candidates: VideoEncoderType[] = ['h264_nvenc', 'h264_qsv', 'h264_amf'];
+    for (const enc of candidates) {
+      const ok = await testEncoderAvailable(ffmpegPath, enc);
+      if (ok) {
+        console.log(`[FFmpeg] Hardware GPU encoder enabled: ${enc}`);
+        cachedVideoEncoder = enc;
+        return enc;
+      }
+    }
+
+    console.log('[FFmpeg] No hardware GPU encoder available, using CPU libx264');
+    cachedVideoEncoder = 'libx264';
+    return cachedVideoEncoder;
+  })();
+
+  return encoderDetectPromise;
+}
+
+function getVideoEncodeArgs(encoder: VideoEncoderType, threadsPerProcess?: number): string[] {
+  switch (encoder) {
+    case 'h264_nvenc':
+      return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '23', '-pix_fmt', 'yuv420p'];
+    case 'h264_qsv':
+      return ['-c:v', 'h264_qsv', '-preset', 'fast', '-global_quality', '23', '-pix_fmt', 'yuv420p'];
+    case 'h264_amf':
+      return ['-c:v', 'h264_amf', '-quality', 'speed', '-pix_fmt', 'yuv420p'];
+    case 'libx264':
+    default:
+      return [
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-pix_fmt',
+        'yuv420p',
+        ...(threadsPerProcess && threadsPerProcess > 0 ? ['-threads', String(threadsPerProcess)] : []),
+      ];
+  }
+}
+
+async function runVideoEncodeWithFallback(
+  prefixArgs: string[],
+  suffixArgs: string[],
+  encoder: VideoEncoderType,
+  threadsPerProcess?: number,
+  onLog?: (line: string) => void
+): Promise<{ success: boolean; error?: string }> {
+  const args = [...prefixArgs, ...getVideoEncodeArgs(encoder, threadsPerProcess), ...suffixArgs];
+  const res = await runFfmpegCommand(args, onLog);
+  if (res.success || encoder === 'libx264') {
+    return res;
+  }
+
+  // Fallback to CPU libx264 if hardware encoder fails on a specific input/driver
+  if (onLog) {
+    onLog(`[FFmpeg] Encoder ${encoder} gặp lỗi, chuyển sang CPU libx264...`);
+  }
+  const fallbackArgs = [...prefixArgs, ...getVideoEncodeArgs('libx264', threadsPerProcess), ...suffixArgs];
+  return runFfmpegCommand(fallbackArgs, onLog);
+}
+
+function getSegmentRenderConcurrency(encoder: VideoEncoderType): { concurrency: number; threadsPerProcess: number } {
+  const cpuCount = os.cpus().length || 4;
+  if (encoder !== 'libx264') {
+    // Keep concurrent GPU encode sessions conservative (most consumer GPUs cap concurrent NVENC sessions)
+    return { concurrency: 2, threadsPerProcess: 0 };
+  }
+  const concurrency = Math.max(2, Math.min(4, Math.floor(cpuCount / 2)));
+  const threadsPerProcess = Math.max(1, Math.floor(cpuCount / concurrency));
+  return { concurrency, threadsPerProcess };
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let nextIndex = 0;
+
+  const runners = Array.from({ length: limit }, async () => {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= items.length) break;
+      await worker(items[idx], idx);
+    }
+  });
+
+  await Promise.all(runners);
+}
+
 export interface IRenderSlideshowOptions {
   projectFolderPath: string;
   scenes: ISceneItem[];
@@ -210,14 +370,15 @@ export async function assembleSlideshowVideo(
     fs.mkdirSync(tempDir, { recursive: true });
   }
 
-  log(`Bắt đầu quy trình ghép video cho ${scenes.length} phân cảnh (1920x1080 @ 30fps)...`);
+  const encoder = await detectBestVideoEncoder();
+  const { concurrency, threadsPerProcess } = getSegmentRenderConcurrency(encoder);
+  log(`Bắt đầu quy trình ghép video cho ${scenes.length} phân cảnh (1920x1080 @ 30fps, encoder=${encoder}, luồng song song=${concurrency})...`);
 
-  const segmentFiles: string[] = [];
+  const segmentFiles: string[] = new Array(scenes.length);
 
   try {
-    // Process each scene
-    for (let i = 0; i < scenes.length; i++) {
-      const current = scenes[i];
+    // Process scenes in bounded parallel worker pool while preserving segment order
+    await runWithConcurrency(scenes, concurrency, async (current, i) => {
       let duration = 5; // default 5 seconds
 
       if (i < scenes.length - 1) {
@@ -239,9 +400,8 @@ export async function assembleSlideshowVideo(
 
       if (current.isPresent && current.filePath && fs.existsSync(current.filePath)) {
         log(`[${i + 1}/${scenes.length}] Render phân cảnh ${current.index} (${duration.toFixed(1)}s): Ảnh ${path.basename(current.filePath)}`);
-        
-        // Scale to 1920x1080 with padding, 30fps
-        const args = [
+
+        const prefixArgs = [
           '-y',
           '-loop',
           '1',
@@ -251,16 +411,10 @@ export async function assembleSlideshowVideo(
           current.filePath,
           '-vf',
           'scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-r',
-          '30',
-          segmentPath,
         ];
+        const suffixArgs = ['-r', '30', segmentPath];
 
-        const res = await runFfmpegCommand(args);
+        const res = await runVideoEncodeWithFallback(prefixArgs, suffixArgs, encoder, threadsPerProcess);
         if (!res.success) {
           throw new Error(`Lỗi render segment ${current.index}: ${res.error}`);
         }
@@ -268,7 +422,7 @@ export async function assembleSlideshowVideo(
         // Missing scene - generate black video placeholder
         log(`[${i + 1}/${scenes.length}] Render phân cảnh ${current.index} (${duration.toFixed(1)}s): [KHUNG HÌNH ĐEN] (Thiếu ảnh)`);
 
-        const args = [
+        const prefixArgs = [
           '-y',
           '-f',
           'lavfi',
@@ -276,23 +430,17 @@ export async function assembleSlideshowVideo(
           `color=c=black:s=1920x1080:r=30:d=${duration.toFixed(3)}`,
           '-vf',
           'format=yuv420p',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-r',
-          '30',
-          segmentPath,
         ];
+        const suffixArgs = ['-r', '30', segmentPath];
 
-        const res = await runFfmpegCommand(args);
+        const res = await runVideoEncodeWithFallback(prefixArgs, suffixArgs, encoder, threadsPerProcess);
         if (!res.success) {
           throw new Error(`Lỗi render black segment ${current.index}: ${res.error}`);
         }
       }
 
-      segmentFiles.push(segmentFilename);
-    }
+      segmentFiles[i] = segmentFilename;
+    });
 
     // Write concat file
     log(`Đang nối ${segmentFiles.length} phân cảnh thành video raw_slideshow.mp4...`);
@@ -468,13 +616,15 @@ export async function assembleCustomImageSlideshow(
   const width = parseInt(wStr, 10) || 1920;
   const height = parseInt(hStr, 10) || 1080;
 
-  log(`Khởi động render video ${resolution} @ ${fps}fps cho ${items.length} ảnh...`);
+  const encoder = await detectBestVideoEncoder();
+  const { concurrency, threadsPerProcess } = getSegmentRenderConcurrency(encoder);
+  log(`Khởi động render video ${resolution} @ ${fps}fps cho ${items.length} ảnh (encoder=${encoder}, luồng song song=${concurrency})...`);
 
-  const segmentFiles: string[] = [];
+  const segmentFiles: string[] = new Array(items.length);
+  let completedSegments = 0;
 
   try {
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
+    await runWithConcurrency(items, concurrency, async (item, i) => {
       const duration = item.duration > 0.1 ? item.duration : 4;
       const segName = `seg_${String(i).padStart(5, '0')}.mp4`;
       const segPath = path.join(tempDir, segName);
@@ -485,7 +635,7 @@ export async function assembleCustomImageSlideshow(
 
       log(`[${i + 1}/${items.length}] Render phân đoạn: ${path.basename(item.filePath)} (${duration.toFixed(1)}s)`);
 
-      const args = [
+      const prefixArgs = [
         '-y',
         '-loop',
         '1',
@@ -495,25 +645,20 @@ export async function assembleCustomImageSlideshow(
         item.filePath,
         '-vf',
         `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p`,
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        '-r',
-        String(fps),
-        segPath,
       ];
+      const suffixArgs = ['-r', String(fps), segPath];
 
-      const res = await runFfmpegCommand(args);
+      const res = await runVideoEncodeWithFallback(prefixArgs, suffixArgs, encoder, threadsPerProcess);
       if (!res.success) {
         throw new Error(`Lỗi render ảnh ${path.basename(item.filePath)}: ${res.error}`);
       }
 
-      segmentFiles.push(segName);
+      segmentFiles[i] = segName;
+      completedSegments += 1;
       if (onProgress) {
-        onProgress(Math.round(((i + 1) / items.length) * 85), i + 1, items.length);
+        onProgress(Math.round((completedSegments / items.length) * 85), completedSegments, items.length);
       }
-    }
+    });
 
     log(`Đang ghép nối ${segmentFiles.length} phân cảnh thành video...`);
     const concatListPath = path.join(tempDir, 'concat_list.txt');
@@ -585,7 +730,7 @@ export async function assembleCustomImageSlideshow(
         }
         wmFilter += `[wm];[0:v][wm]overlay=${overlayCoords}:format=auto[outv]`;
 
-        const postArgs = [
+        const prefixArgs = [
           '-y',
           '-i',
           concatOutputPath,
@@ -593,45 +738,17 @@ export async function assembleCustomImageSlideshow(
           watermark!.filePath,
         ];
 
+        let suffixArgs: string[] = [];
         if (hasAudio) {
-          postArgs.push('-i', audioFilePath!);
-          postArgs.push(
-            '-filter_complex',
-            wmFilter,
-            '-map',
-            '[outv]',
-            '-map',
-            '2:a',
-            '-c:v',
-            'libx264',
-            '-preset',
-            'ultrafast',
-            '-pix_fmt',
-            'yuv420p',
-            '-c:a',
-            'aac',
-            '-b:a',
-            '192k',
-            '-shortest',
-            finalOutputPath
-          );
+          prefixArgs.push('-i', audioFilePath!);
+          prefixArgs.push('-filter_complex', wmFilter, '-map', '[outv]', '-map', '2:a');
+          suffixArgs = ['-c:a', 'aac', '-b:a', '192k', '-shortest', finalOutputPath];
         } else {
-          postArgs.push(
-            '-filter_complex',
-            wmFilter,
-            '-map',
-            '[outv]',
-            '-c:v',
-            'libx264',
-            '-preset',
-            'ultrafast',
-            '-pix_fmt',
-            'yuv420p',
-            finalOutputPath
-          );
+          prefixArgs.push('-filter_complex', wmFilter, '-map', '[outv]');
+          suffixArgs = [finalOutputPath];
         }
 
-        const postRes = await runFfmpegCommand(postArgs, log);
+        const postRes = await runVideoEncodeWithFallback(prefixArgs, suffixArgs, encoder, undefined, log);
         if (!postRes.success) {
           throw new Error(`Lỗi chèn ảnh thương hiệu vào video: ${postRes.error}`);
         }

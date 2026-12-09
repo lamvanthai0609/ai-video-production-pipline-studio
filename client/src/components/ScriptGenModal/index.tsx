@@ -32,6 +32,7 @@ interface ScriptGenModalProps {
   onClose: () => void;
   projectId: string;
   projectTitle: string;
+  defaultTemplateId?: string | null;
   onSuccess: () => void;
 }
 
@@ -40,6 +41,7 @@ export const ScriptGenModal: React.FC<ScriptGenModalProps> = ({
   onClose,
   projectId,
   projectTitle,
+  defaultTemplateId,
   onSuccess,
 }) => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -86,8 +88,12 @@ export const ScriptGenModal: React.FC<ScriptGenModalProps> = ({
   const saveChatAsScriptMutation = useSaveChatAsScriptMutation();
   const saveProjectFileContentMutation = useSaveProjectFileContentMutation();
 
-  // 1. Sync templates
+  // 1. Sync templates (prefer project's assigned script template if present)
   useEffect(() => {
+    if (defaultTemplateId && templates.some((p) => p._id === defaultTemplateId)) {
+      setSelectedTemplateId(defaultTemplateId);
+      return;
+    }
     if (templates.length > 0 && !selectedTemplateId) {
       const scriptTemplate = templates.find((p) => p.category === 'SCRIPT');
       if (scriptTemplate) {
@@ -96,7 +102,7 @@ export const ScriptGenModal: React.FC<ScriptGenModalProps> = ({
         setSelectedTemplateId(templates[0]._id);
       }
     }
-  }, [templates, selectedTemplateId]);
+  }, [templates, selectedTemplateId, defaultTemplateId]);
 
   // 2. Sync existing project session or existing file content
   useEffect(() => {

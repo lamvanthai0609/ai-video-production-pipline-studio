@@ -35,4 +35,11 @@ export const queryKeys = {
     all: ['projectTypes'] as const,
     availableSteps: ['projectTypes', 'availableSteps'] as const,
   },
+  projectLabels: {
+    all: ['projectLabels'] as const,
+  },
+  flowImage: {
+    status: ['flowImage', 'status'] as const,
+    logs: ['flowImage', 'logs'] as const,
+  },
 };

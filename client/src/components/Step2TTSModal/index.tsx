@@ -36,6 +36,7 @@ import {
   useTTSSpeakersQuery,
 } from '../../lib/hook/queries/index.js';
 import { AudioWaveformPlayer } from '../AudioWaveformPlayer/index.js';
+import { TtsLoudnessControl } from '../TtsLoudnessControl/index.js';
 
 interface Step2TTSModalProps {
   isOpen: boolean;
@@ -61,6 +62,8 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
   const [selectedModel, setSelectedModel] = useState('vieneu/v3-turbo');
   const [selectedSpeaker, setSelectedSpeaker] = useState('Ngọc Huyền');
   const [pauseDuration, setPauseDuration] = useState(0.25);
+  const [enableLoudness, setEnableLoudness] = useState(false);
+  const [targetLufs, setTargetLufs] = useState(-14);
   const [enableChunking, setEnableChunking] = useState(true);
   const [chunkSizeWords, setChunkSizeWords] = useState(2500);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
@@ -177,6 +180,9 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
         formData.append('speaker', selectedSpeaker);
       }
       formData.append('pause_duration', String(pauseDuration));
+      if (enableLoudness) {
+        formData.append('target_lufs', String(targetLufs));
+      }
       formData.append('enable_chunking', String(enableChunking));
       formData.append('chunk_size_words', String(chunkSizeWords));
       formData.append('output_format', 'mp3');
@@ -377,6 +383,7 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
                   <span>{uploadedFile ? uploadedFile.name : 'Tải file .txt'}</span>
                   <input
                     type="file"
+                    data-testid="tts-script-file-input"
                     accept=".txt,text/plain"
                     onChange={handleFileUpload}
                     className="hidden"
@@ -386,6 +393,7 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
                 {/* Reload Original Script */}
                 <button
                   type="button"
+                  data-testid="tts-reload-script-btn"
                   onClick={loadOriginalScript}
                   disabled={isLoadingScript}
                   title="Nạp lại từ script.txt gốc của dự án"
@@ -399,6 +407,7 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
 
             <div className="relative">
               <textarea
+                data-testid="tts-script-textarea"
                 value={scriptContent}
                 onChange={(e) => setScriptContent(e.target.value)}
                 disabled={isTaskProcessing}
@@ -452,6 +461,7 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
                       Mô hình Voice (Model)
                     </label>
                     <select
+                      data-testid="tts-model-select"
                       value={selectedModel}
                       onChange={(e) => setSelectedModel(e.target.value)}
                       disabled={isTaskProcessing}
@@ -482,6 +492,7 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
                         </div>
                       ) : (
                         <select
+                          data-testid="tts-speaker-select"
                           value={selectedSpeaker}
                           onChange={(e) => setSelectedSpeaker(e.target.value)}
                           disabled={isTaskProcessing}
@@ -519,6 +530,15 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
                   </div>
                 </div>
               )}
+
+            {/* Loudness Normalization Option */}
+            <TtsLoudnessControl
+              enabled={enableLoudness}
+              targetLufs={targetLufs}
+              disabled={isTaskProcessing}
+              onToggle={setEnableLoudness}
+              onChangeLufs={setTargetLufs}
+            />
 
             {/* Chunking / Batching Options */}
             <div className="p-3 bg-studio-900/60 rounded-xl border border-studio-800 space-y-2 mt-2">
@@ -737,6 +757,7 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
               <>
                 <button
                   type="button"
+                  data-testid="tts-run-btn"
                   onClick={handleStartSynthesis}
                   disabled={isStartingProcess || isTaskProcessing || !ttsStatus?.online || !scriptContent.trim()}
                   title="Tạo lại âm thanh với Model, Giọng đọc hoặc Kịch bản đã chọn"
@@ -752,6 +773,7 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
 
                 <button
                   type="button"
+                  data-testid="tts-save-btn"
                   onClick={handleApplyToProject}
                   disabled={isApplying}
                   className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors shadow-md shadow-emerald-600/30 disabled:opacity-50"
@@ -767,6 +789,7 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
             ) : (
               <button
                 type="button"
+                data-testid="tts-run-btn"
                 onClick={handleStartSynthesis}
                 disabled={isStartingProcess || isTaskProcessing || !ttsStatus?.online || !scriptContent.trim()}
                 className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors shadow-md shadow-indigo-600/30 disabled:opacity-50"

@@ -388,7 +388,7 @@ export async function syncProjectWithDisk(projectId: string): Promise<{
     }
 
     await project.save();
-    await project.populate('projectTypeId');
+    await project.populate(['projectTypeId', 'labelIds', 'scriptPromptTemplateId']);
     return { folderMissing: false, project };
   } catch (err: any) {
     console.error('Error syncing project with disk:', err);

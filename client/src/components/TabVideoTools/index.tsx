@@ -221,7 +221,10 @@ export const TabVideoTools: React.FC<TabVideoToolsProps> = ({
             setIncludeAudio(true);
             setVideoDurationInput(formatSecondsToMMSS(res.data.audio.durationSeconds));
           }
-          processImportedImages(res.data.images);
+          processImportedImages(res.data.images, {
+            replace: true,
+            audioOverride: res.data.audio ?? null,
+          });
         }
       } catch (err) {
         console.error('Auto-load project scenes error:', err);
@@ -456,8 +459,13 @@ export const TabVideoTools: React.FC<TabVideoToolsProps> = ({
     setFilterView('all');
   };
 
-  const processImportedImages = (newImgs: IToolImageItem[]) => {
-    const combined = [...images, ...newImgs];
+  const processImportedImages = (
+    newImgs: IToolImageItem[],
+    options?: { replace?: boolean; audioOverride?: IToolAudioInfo | null }
+  ) => {
+    const baseImages = options?.replace ? [] : images;
+    const combined = [...baseImages, ...newImgs];
+    const effectiveAudio = options?.audioOverride !== undefined ? options.audioOverride : audio;
     const hasTimecode = combined.some(
       (img) => extractTimecodeFromFilename(img.originalName) !== null
     );
@@ -466,8 +474,8 @@ export const TabVideoTools: React.FC<TabVideoToolsProps> = ({
       setDurationMode('timecode');
 
       let targetInput = videoDurationInput;
-      if (audio && audio.durationSeconds > 0) {
-        targetInput = formatSecondsToMMSS(audio.durationSeconds);
+      if (effectiveAudio && effectiveAudio.durationSeconds > 0) {
+        targetInput = formatSecondsToMMSS(effectiveAudio.durationSeconds);
         setVideoDurationInput(targetInput);
       } else {
         const maxStart = combined.reduce((max, img) => {
@@ -492,7 +500,8 @@ export const TabVideoTools: React.FC<TabVideoToolsProps> = ({
     try {
       const res = await uploadImagesMutation.mutateAsync(files);
       if (res.success) {
-        processImportedImages(res.images);
+        setImages([]);
+        processImportedImages(res.images, { replace: true });
       }
     } catch (err: any) {
       console.error('Lỗi upload ảnh:', err);
@@ -530,7 +539,10 @@ export const TabVideoTools: React.FC<TabVideoToolsProps> = ({
           const durStr = formatSecondsToMMSS(res.data.audio.durationSeconds);
           setVideoDurationInput(durStr);
         }
-        processImportedImages(res.data.images);
+        processImportedImages(res.data.images, {
+          replace: true,
+          audioOverride: res.data.audio ?? null,
+        });
       }
     } catch (err: any) {
       alert(err.response?.data?.error || 'Lỗi khi lấy ảnh từ dự án');
@@ -1421,7 +1433,7 @@ export const TabVideoTools: React.FC<TabVideoToolsProps> = ({
           {renderedResult && (
             <div className="bg-emerald-950/40 border border-emerald-500/40 rounded-2xl p-4 shadow-xl space-y-3 animate-in fade-in slide-in-from-bottom-2">
               <div className="flex items-center justify-between pb-2 border-b border-emerald-500/20">
-                <span className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                <span data-testid="assemble-video-completed-status" className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Video ghép thô đã hoàn tất!</span>
                 </span>
@@ -2172,6 +2184,7 @@ export const TabVideoTools: React.FC<TabVideoToolsProps> = ({
 
             {/* Start Render Button */}
             <button
+              data-testid="assemble-video-start-btn"
               onClick={handleStartRender}
               disabled={isRendering || images.length === 0}
               className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 via-sky-600 to-indigo-600 hover:from-indigo-500 hover:to-sky-500 text-white text-xs font-bold uppercase tracking-wider shadow-lg shadow-indigo-600/30 transition-all hover:scale-[1.01] disabled:opacity-50 flex items-center justify-center gap-2"

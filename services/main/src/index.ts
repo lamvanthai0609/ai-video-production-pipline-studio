@@ -16,7 +16,9 @@ import projectRoutes from './routes/projectRoutes.js';
 import pipelineRoutes from './routes/pipelineRoutes.js';
 import toolRoutes from './routes/toolRoutes.js';
 import ttsRoutes from './routes/ttsRoutes.js';
+import flowImageRoutes from './routes/flowImageRoutes.js';
 import projectTypeRoutes from './routes/projectTypeRoutes.js';
+import projectLabelRoutes from './routes/projectLabelRoutes.js';
 
 const app = express();
 
@@ -45,9 +47,11 @@ app.use('/api/prompts', promptRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/projects', projectRoutes);
 app.use('/api/project-types', projectTypeRoutes);
+app.use('/api/project-labels', projectLabelRoutes);
 app.use('/api/pipeline', pipelineRoutes);
 app.use('/api/tools', toolRoutes);
 app.use('/api/tts', ttsRoutes);
+app.use('/api/flow-image', flowImageRoutes);
 
 // Serve built client static files when running inside packaged Electron app
 const clientDistDir = process.env.CLIENT_DIST_DIR;

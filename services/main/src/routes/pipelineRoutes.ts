@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
 import { VideoProject } from '../models/VideoProject.js';
+import { AppSettings } from '../models/AppSettings.js';
 import { PromptTemplate } from '../models/PromptTemplate.js';
 import { ChatSession } from '../models/ChatSession.js';
 import {
@@ -13,7 +14,9 @@ import {
 } from '../services/fileSystemService.js';
 import { parseSrt } from '../services/srtParserService.js';
 import { generateContentWithGemini, sendChatMessage } from '../services/geminiService.js';
+import { generateImagePromptsInBatches } from '../services/imagePromptBatchService.js';
 import { assembleSlideshowVideo, muxAudioAndVideo, getMediaDuration } from '../services/ffmpegService.js';
+import { ImageGeneratorService } from '../services/imageGeneratorService.js';
 
 const router = Router();
 
@@ -216,6 +219,9 @@ router.get('/:id/image-prompts-session', async (req: Request, res: Response) => 
 
     const accumulatedPrompts = allPromptsList.join('\n');
     const batchInfo = parseBatchStatus(lastModelMessage);
+    if (session.status === 'APPROVED') {
+      batchInfo.isFinished = true;
+    }
     const scenes = parseImagePromptsContent(accumulatedPrompts);
 
     res.json({
@@ -231,63 +237,72 @@ router.get('/:id/image-prompts-session', async (req: Request, res: Response) => 
   }
 });
 
-// POST /api/pipeline/:id/generate-image-prompts - Step 4 Turn 1 (Batch 1 with Multi-turn Chat)
+async function loadImagePromptGenerationContext(projectId: string, promptTemplateId?: string) {
+  const project = await VideoProject.findById(projectId);
+  if (!project) {
+    const err = new Error('Project not found');
+    (err as any).statusCode = 404;
+    throw err;
+  }
+
+  const srtPath = path.join(project.folderPath, 'subtitles.srt');
+  if (!fs.existsSync(srtPath)) {
+    const err = new Error('File subtitles.srt chưa tồn tại. Vui lòng tải file SRT ở Bước 3 trước!');
+    (err as any).statusCode = 400;
+    throw err;
+  }
+
+  const srtContent = fs.readFileSync(srtPath, 'utf-8');
+  const scriptPath = path.join(project.folderPath, 'script.txt');
+  const scriptContent = fs.existsSync(scriptPath) ? fs.readFileSync(scriptPath, 'utf-8') : '';
+
+  let template = null;
+  if (promptTemplateId) {
+    template = await PromptTemplate.findById(promptTemplateId);
+  }
+  if (!template) {
+    template = await PromptTemplate.findOne({ category: 'IMAGE_PROMPT' });
+  }
+
+  return { project, srtContent, scriptContent, template };
+}
+
+// POST /api/pipeline/:id/generate-image-prompts - Step 4 Auto-Batch Generation (Structured JSON)
 router.post('/:id/generate-image-prompts', async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id);
-    const { promptTemplateId, customPrompt, modelName } = req.body;
+    const { promptTemplateId, customPrompt, modelName, batchSize } = req.body;
 
-    const project = await VideoProject.findById(id);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const { project, srtContent, scriptContent, template } = await loadImagePromptGenerationContext(
+      id,
+      promptTemplateId
+    );
 
-    const srtPath = path.join(project.folderPath, 'subtitles.srt');
-    if (!fs.existsSync(srtPath)) {
-      return res.status(400).json({ error: 'File subtitles.srt chưa tồn tại. Vui lòng tải file SRT ở Bước 3 trước!' });
-    }
-
-    const srtContent = fs.readFileSync(srtPath, 'utf-8');
-
-    const scriptPath = path.join(project.folderPath, 'script.txt');
-    const scriptContent = fs.existsSync(scriptPath) ? fs.readFileSync(scriptPath, 'utf-8') : '';
-
-    let template = null;
-    if (promptTemplateId) {
-      template = await PromptTemplate.findById(promptTemplateId);
-    }
-    if (!template) {
-      template = await PromptTemplate.findOne({ category: 'IMAGE_PROMPT' });
-    }
-
-    let finalPrompt = template?.content || '';
-    if (!finalPrompt) {
-      finalPrompt = `You are the Lead Art Director and AI Visual Pipeline Engineer.
-Analyze the SRT subtitles and script to generate 2D doodle animation scene image prompts following [STT]_[MMSS]-name.jpg: [Prompt].
-Divide into batches of 20 prompts. Start with Batch 1. Conclude each batch with:
-Batch [X] of [Total] — timestamps [start] to [end]
-Reply "next" for the next 20 prompts.`;
-    }
-
-    finalPrompt = finalPrompt
-      .replace(/\{\{SRT_CONTENT\}\}/g, srtContent)
-      .replace(/\{\{TITLE\}\}/g, project.title);
-
-    if (finalPrompt.includes('{{SCRIPT_CONTENT}}')) {
-      finalPrompt = finalPrompt.replace(/\{\{SCRIPT_CONTENT\}\}/g, scriptContent);
-    } else if (scriptContent) {
-      finalPrompt = `[NGỮ CẢNH KỊCH BẢN GỐC TỪ BƯỚC 1]:\n"""\n${scriptContent}\n"""\n\n${finalPrompt}`;
-    }
-
-    if (customPrompt) {
-      finalPrompt += `\n\n[YÊU CẦU BỔ SUNG CỦA ĐẠO DIỄN]:\n${customPrompt}`;
-    }
-
-    // Reset old image prompt chat sessions for this project if starting over
     await ChatSession.deleteMany({ projectId: project._id, type: 'IMAGE_PROMPT' });
 
-    // Call Gemini Turn 1 via multi-turn chat
-    const modelReply = await sendChatMessage([], finalPrompt, modelName || 'gemini-3.5-flash');
+    const promptsFilePath = path.join(project.folderPath, 'image_prompts.txt');
+    let lastTimestampsInfo = '';
 
-    // Create new ChatSession
+    const result = await generateImagePromptsInBatches({
+      srtContent,
+      scriptContent,
+      projectTitle: project.title,
+      templateContent: template?.content,
+      customPrompt,
+      modelName: modelName || 'gemini-3.5-flash',
+      batchSize: typeof batchSize === 'number' ? batchSize : 20,
+      onBatchComplete: async (progress) => {
+        lastTimestampsInfo = progress.timestampsInfo;
+        fs.writeFileSync(promptsFilePath, progress.accumulatedContent, 'utf-8');
+        const scenes = parseImagePromptsContent(progress.accumulatedContent);
+        project.steps.step4_imagePrompts.completed = progress.currentBatch >= progress.totalBatches;
+        project.steps.step4_imagePrompts.fileName = 'image_prompts.txt';
+        project.steps.step4_imagePrompts.totalExpectedScenes = scenes.length;
+        await project.save();
+      },
+    });
+
+    const batchSummaryFooter = `Batch ${result.totalBatches} of ${result.totalBatches} — timestamps ${lastTimestampsInfo}\nAll image prompts are now delivered.`;
     const session = await ChatSession.create({
       projectId: project._id,
       topicTitle: project.title,
@@ -295,40 +310,154 @@ Reply "next" for the next 20 prompts.`;
       modelUsed: modelName || 'gemini-3.5-flash',
       type: 'IMAGE_PROMPT',
       messages: [
-        { role: 'user', content: finalPrompt, timestamp: new Date() },
-        { role: 'model', content: modelReply, timestamp: new Date() },
+        { role: 'user', content: `Auto-batch SRT (${result.cueCount} cues, ${result.totalBatches} batches)`, timestamp: new Date() },
+        { role: 'model', content: `${result.content}\n\n${batchSummaryFooter}`, timestamp: new Date() },
       ],
-      status: 'DRAFTING',
+      status: 'APPROVED',
     });
-
-    const cleanPrompts = extractPromptsFromText(modelReply);
-    const batchInfo = parseBatchStatus(modelReply);
-    if (batchInfo.currentBatch === 0) batchInfo.currentBatch = 1;
-
-    // Save initial batch to image_prompts.txt
-    const promptsFilePath = path.join(project.folderPath, 'image_prompts.txt');
-    fs.writeFileSync(promptsFilePath, cleanPrompts, 'utf-8');
-
-    const scenes = parseImagePromptsContent(cleanPrompts);
-    project.steps.step4_imagePrompts.completed = batchInfo.isFinished;
-    project.steps.step4_imagePrompts.fileName = 'image_prompts.txt';
-    project.steps.step4_imagePrompts.totalExpectedScenes = scenes.length;
-    await project.save();
 
     const syncRes = await syncProjectWithDisk(id);
 
     res.json({
       success: true,
       sessionId: session._id,
-      content: cleanPrompts,
-      modelMessage: modelReply,
-      batchInfo,
-      totalScenes: scenes.length,
+      content: result.content,
+      modelMessage: batchSummaryFooter,
+      batchInfo: {
+        currentBatch: result.totalBatches,
+        totalBatches: result.totalBatches,
+        timestampsInfo: lastTimestampsInfo,
+        isFinished: true,
+      },
+      totalScenes: result.totalScenes,
       project: syncRes.project,
     });
   } catch (err: any) {
     console.error('Generate image prompts error:', err);
-    res.status(500).json({ error: err.message || 'Lỗi khi tạo prompt ảnh từ SRT với Gemini' });
+    const statusCode = err?.statusCode || 500;
+    res.status(statusCode).json({ error: err.message || 'Lỗi khi tạo prompt ảnh từ SRT với Gemini' });
+  }
+});
+
+// POST /api/pipeline/:id/generate-image-prompts-stream - Step 4 Auto-Batch SSE Stream
+router.post('/:id/generate-image-prompts-stream', async (req: Request, res: Response) => {
+  const id = String(req.params.id);
+  const { promptTemplateId, customPrompt, modelName, batchSize } = req.body || {};
+
+  try {
+    const { project, srtContent, scriptContent, template } = await loadImagePromptGenerationContext(
+      id,
+      promptTemplateId
+    );
+
+    const parsed = parseSrt(srtContent);
+    if (parsed.cues.length === 0) {
+      return res.status(400).json({ error: 'File subtitles.srt không có cue hợp lệ nào để tạo prompt.' });
+    }
+
+    const effectiveBatchSize = Math.max(1, Math.min(50, Math.floor(Number(batchSize)) || 20));
+    const estimatedBatches = Math.ceil(parsed.cues.length / effectiveBatchSize);
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    let aborted = false;
+    req.on('close', () => {
+      aborted = true;
+    });
+
+    const sendSSE = (data: Record<string, unknown>) => {
+      if (!aborted) {
+        res.write(`data: ${JSON.stringify(data)}\n\n`);
+      }
+    };
+
+    try {
+      await ChatSession.deleteMany({ projectId: project._id, type: 'IMAGE_PROMPT' });
+
+      sendSSE({
+        type: 'start',
+        totalBatches: estimatedBatches,
+        cueCount: parsed.cues.length,
+        message: `Đang khởi chạy tạo ${parsed.cues.length} prompt qua ${estimatedBatches} batch...`,
+      });
+
+      const promptsFilePath = path.join(project.folderPath, 'image_prompts.txt');
+      let lastTimestampsInfo = '';
+
+      const result = await generateImagePromptsInBatches({
+        srtContent,
+        scriptContent,
+        projectTitle: project.title,
+        templateContent: template?.content,
+        customPrompt,
+        modelName: modelName || 'gemini-3.5-flash',
+        batchSize: effectiveBatchSize,
+        onBatchComplete: async (progress) => {
+          lastTimestampsInfo = progress.timestampsInfo;
+          fs.writeFileSync(promptsFilePath, progress.accumulatedContent, 'utf-8');
+          const scenes = parseImagePromptsContent(progress.accumulatedContent);
+          project.steps.step4_imagePrompts.completed = progress.currentBatch >= progress.totalBatches;
+          project.steps.step4_imagePrompts.fileName = 'image_prompts.txt';
+          project.steps.step4_imagePrompts.totalExpectedScenes = scenes.length;
+          await project.save();
+
+          sendSSE({
+            type: 'progress',
+            currentBatch: progress.currentBatch,
+            totalBatches: progress.totalBatches,
+            timestampsInfo: progress.timestampsInfo,
+            content: progress.accumulatedContent,
+            totalScenes: progress.totalScenes,
+            message: `Đã xong Batch ${progress.currentBatch}/${progress.totalBatches} (${progress.totalScenes} phân cảnh)`,
+          });
+        },
+      });
+
+      const batchSummaryFooter = `Batch ${result.totalBatches} of ${result.totalBatches} — timestamps ${lastTimestampsInfo}\nAll image prompts are now delivered.`;
+      const session = await ChatSession.create({
+        projectId: project._id,
+        topicTitle: project.title,
+        promptTemplateId: template?._id || undefined,
+        modelUsed: modelName || 'gemini-3.5-flash',
+        type: 'IMAGE_PROMPT',
+        messages: [
+          { role: 'user', content: `Auto-batch SRT (${result.cueCount} cues, ${result.totalBatches} batches)`, timestamp: new Date() },
+          { role: 'model', content: `${result.content}\n\n${batchSummaryFooter}`, timestamp: new Date() },
+        ],
+        status: 'APPROVED',
+      });
+
+      const syncRes = await syncProjectWithDisk(id);
+
+      sendSSE({
+        type: 'done',
+        sessionId: session._id,
+        content: result.content,
+        batchInfo: {
+          currentBatch: result.totalBatches,
+          totalBatches: result.totalBatches,
+          timestampsInfo: lastTimestampsInfo,
+          isFinished: true,
+        },
+        totalScenes: result.totalScenes,
+        project: syncRes.project,
+        message: `Hoàn tất toàn bộ ${result.totalBatches}/${result.totalBatches} batch (${result.totalScenes} phân cảnh)!`,
+      });
+    } catch (streamErr: any) {
+      console.error('Generate image prompts stream error:', streamErr);
+      sendSSE({
+        type: 'error',
+        error: streamErr?.message || 'Lỗi khi tạo prompt ảnh từ SRT với Gemini',
+      });
+    } finally {
+      res.end();
+    }
+  } catch (err: any) {
+    const statusCode = err?.statusCode || 500;
+    res.status(statusCode).json({ error: err.message || 'Lỗi khi khởi tạo stream tạo prompt ảnh' });
   }
 });
 
@@ -445,6 +574,195 @@ router.post('/:id/upload-scenes', upload.array('scenes', 500), async (req: Reque
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+const getRandomBotAvoidanceDelayMs = (): number => {
+  return 10_000 + Math.floor(Math.random() * 5_001);
+};
+
+const abortableSleep = async (ms: number, isAborted: () => boolean): Promise<void> => {
+  const stepMs = 250;
+  let elapsed = 0;
+  while (elapsed < ms && !isAborted()) {
+    const chunk = Math.min(stepMs, ms - elapsed);
+    await new Promise((resolve) => setTimeout(resolve, chunk));
+    elapsed += chunk;
+  }
+};
+
+// POST /api/pipeline/:id/generate-scenes - Step 5 Auto-generate missing scenes via Google Flow (SSE)
+router.post('/:id/generate-scenes', async (req: Request, res: Response) => {
+  const id = String(req.params.id);
+  const { sceneIndices, flowUrl, modelName } = (req.body || {}) as {
+    sceneIndices?: string[];
+    flowUrl?: string;
+    modelName?: string;
+  };
+
+  try {
+    const project = await VideoProject.findById(id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const audit = auditScenesFolder(project.folderPath);
+    if (audit.totalExpected === 0) {
+      return res.status(400).json({ error: 'Không tìm thấy danh sách phân cảnh nào trong image_prompts.txt' });
+    }
+
+    const targets = Array.isArray(sceneIndices) && sceneIndices.length > 0
+      ? audit.scenes.filter((s) => sceneIndices.includes(s.index))
+      : audit.missingScenes;
+
+    if (targets.length === 0) {
+      return res.status(400).json({ error: 'Không có phân cảnh nào cần tạo ảnh.' });
+    }
+
+    const settings = await AppSettings.findOne();
+    const resolvedFlowUrl = flowUrl || settings?.flowUrl || 'https://flow.google.com/';
+    const resolvedModelName = modelName || settings?.flowModelName || undefined;
+
+    const scenesDir = path.join(project.folderPath, 'scenes');
+    if (!fs.existsSync(scenesDir)) {
+      fs.mkdirSync(scenesDir, { recursive: true });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    let aborted = false;
+    req.on('close', () => {
+      aborted = true;
+    });
+
+    const sendSSE = (data: Record<string, unknown>) => {
+      if (!aborted) {
+        res.write(`data: ${JSON.stringify(data)}\n\n`);
+      }
+    };
+
+    const generator = new ImageGeneratorService({
+      provider: 'google_flow',
+      enabled: true,
+    });
+
+    sendSSE({
+      type: 'start',
+      total: targets.length,
+      message: `Bắt đầu tự động tạo ${targets.length} ảnh qua Google Flow...`,
+    });
+
+    let completedCount = 0;
+    let failedCount = 0;
+    let stoppedForAuth = false;
+    let currentFlowProjectId = project.flowProjectId || '';
+    let currentFlowProjectUrl = project.flowProjectUrl || '';
+
+    for (let i = 0; i < targets.length; i++) {
+      if (aborted) break;
+      const scene = targets[i];
+      const safeName = scene.expectedFilename.replace(/\.[^.]+$/, '.png');
+      const outputPath = path.join(scenesDir, safeName);
+
+      sendSSE({
+        type: 'progress',
+        current: i + 1,
+        total: targets.length,
+        sceneIndex: scene.index,
+        filename: safeName,
+        message: `Đang tạo cảnh #${scene.index} (${i + 1}/${targets.length})...`,
+      });
+
+      const result = await generator.generateImage({
+        prompt: scene.prompt,
+        outputPath,
+        flowUrl: resolvedFlowUrl,
+        flowProjectId: currentFlowProjectId || undefined,
+        flowProjectUrl: currentFlowProjectUrl || undefined,
+        modelName: resolvedModelName,
+      });
+
+      if (
+        result.flowProjectId &&
+        (result.flowProjectId !== currentFlowProjectId ||
+          (result.flowProjectUrl && result.flowProjectUrl !== currentFlowProjectUrl))
+      ) {
+        currentFlowProjectId = result.flowProjectId;
+        currentFlowProjectUrl = result.flowProjectUrl || currentFlowProjectUrl;
+        project.flowProjectId = currentFlowProjectId;
+        project.flowProjectUrl = currentFlowProjectUrl;
+        await project.save();
+      }
+
+      if (result.success) {
+        completedCount++;
+        sendSSE({
+          type: 'scene_done',
+          current: i + 1,
+          total: targets.length,
+          sceneIndex: scene.index,
+          filename: safeName,
+          completedCount,
+          flowProjectId: currentFlowProjectId || undefined,
+        });
+
+        if (i < targets.length - 1 && !aborted) {
+          const delayMs = getRandomBotAvoidanceDelayMs();
+          const delaySec = Math.round(delayMs / 1000);
+          sendSSE({
+            type: 'progress',
+            current: i + 1,
+            total: targets.length,
+            sceneIndex: scene.index,
+            filename: safeName,
+            message: `Đã xong cảnh #${scene.index}. Chờ ${delaySec}s trước khi tạo cảnh tiếp theo để tránh báo bot...`,
+          });
+          await abortableSleep(delayMs, () => aborted);
+        }
+      } else if (result.needAuth) {
+        stoppedForAuth = true;
+        sendSSE({
+          type: 'need_auth',
+          sceneIndex: scene.index,
+          error: result.error || 'Google Flow yêu cầu đăng nhập hoặc xác minh CAPTCHA.',
+        });
+        break;
+      } else {
+        failedCount++;
+        sendSSE({
+          type: 'scene_error',
+          current: i + 1,
+          total: targets.length,
+          sceneIndex: scene.index,
+          error: result.error || 'Tạo ảnh thất bại.',
+        });
+      }
+    }
+
+    const updatedAudit = auditScenesFolder(project.folderPath);
+    project.steps.step5_scenesFolder.presentCount = updatedAudit.presentCount;
+    project.steps.step5_scenesFolder.missingIndices = updatedAudit.missingScenes.map((s) => s.index);
+    project.steps.step5_scenesFolder.completed =
+      updatedAudit.totalExpected > 0 && updatedAudit.missingCount === 0;
+    await project.save();
+
+    sendSSE({
+      type: 'complete',
+      completedCount,
+      failedCount,
+      stoppedForAuth,
+      flowProjectId: currentFlowProjectId || undefined,
+      audit: updatedAudit,
+    });
+    res.end();
+  } catch (err: any) {
+    if (!res.headersSent) {
+      res.status(500).json({ error: err.message });
+    } else {
+      res.write(`data: ${JSON.stringify({ type: 'error', error: err.message })}\n\n`);
+      res.end();
+    }
   }
 });
 
@@ -603,12 +921,20 @@ router.put('/:id/video-info', async (req: Request, res: Response) => {
         existing.thumbnailFileName
     );
 
+    const isFullInfo = Boolean(
+      String(videoTitle).trim() &&
+        String(videoDescription).trim() &&
+        String(tags).trim() &&
+        existing.thumbnailFileName
+    );
+
     project.steps.step8_videoInfo = {
       ...existing,
       videoTitle: String(videoTitle),
       videoDescription: String(videoDescription),
       tags: String(tags),
       completed: hasContent,
+      verifiedByUser: isFullInfo ? true : existing.verifiedByUser,
     };
     await project.save();
     await project.populate('projectTypeId');

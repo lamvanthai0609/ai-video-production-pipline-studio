@@ -168,6 +168,73 @@ export async function generateContentWithGemini(
   throw lastError;
 }
 
+/**
+ * Single turn structured JSON generation with smart fallback, timeout protection, and JSON parsing.
+ */
+export async function generateStructuredJsonWithGemini<T = unknown>(
+  prompt: string,
+  responseSchema: any,
+  modelName?: string,
+  systemInstruction?: string
+): Promise<T> {
+  const { client, model: defaultModel } = await getGenAIClient();
+  const primaryModel = modelName || defaultModel;
+
+  const config: any = {
+    safetySettings: DEFAULT_SAFETY_SETTINGS,
+    responseMimeType: 'application/json',
+    responseSchema,
+  };
+  if (systemInstruction) {
+    config.systemInstruction = systemInstruction;
+  }
+
+  const modelsToTry = [primaryModel, ...FALLBACK_MODELS.filter((m) => m !== primaryModel)];
+
+  let lastError: any = null;
+  for (const targetModel of modelsToTry) {
+    try {
+      const response = await withTimeout(
+        client.models.generateContent({
+          model: targetModel,
+          contents: prompt,
+          config,
+        }),
+        API_CALL_TIMEOUT_MS,
+        `Yêu cầu tạo JSON với model '${targetModel}' quá 90 giây (Timeout)`
+      );
+
+      if (targetModel !== primaryModel) {
+        console.warn(`[Gemini Fallback] Structured model '${primaryModel}' unavailable, successfully used '${targetModel}'.`);
+      }
+
+      if (response.promptFeedback?.blockReason) {
+        throw new Error(
+          `Gemini từ chối yêu cầu do bộ lọc an toàn (blockReason: ${response.promptFeedback.blockReason}).`
+        );
+      }
+
+      const text = (response.text || '').trim();
+      if (!text) {
+        const finishReason = response.candidates?.[0]?.finishReason;
+        throw new Error(
+          `Gemini không trả về dữ liệu JSON (Lý do: ${finishReason || 'Phản hồi rỗng'}).`
+        );
+      }
+
+      return JSON.parse(text) as T;
+    } catch (err: any) {
+      lastError = err;
+      if (!isModelUnavailableError(err)) {
+        throw err;
+      }
+      console.warn(`[Gemini Warning] Structured model '${targetModel}' error: ${err.message}. Trying next fallback...`);
+    }
+  }
+
+  throw lastError;
+}
+
 // Multi-turn chat session with history, smart fallback & timeout protection
 export async function sendChatMessage(
   history: { role: 'user' | 'model'; content: string }[],

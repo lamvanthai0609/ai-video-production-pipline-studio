@@ -411,6 +411,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {/* TTS Indicator Button */}
             <button
               type="button"
+              data-testid="sidebar-tts-status-btn"
               onClick={handleOpenSettings}
               title={
                 ttsStatus?.online

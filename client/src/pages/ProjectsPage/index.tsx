@@ -5,20 +5,30 @@ import {
   activeProjectIdAtom,
   projectSearchQueryAtom,
   projectTypeFilterAtom,
+  projectLabelFilterAtom,
+  projectScriptTemplateFilterAtom,
   projectStatusFilterAtom,
   projectSortOptionAtom,
   isProjectTypeManagerOpenAtom,
+  isProjectLabelManagerOpenAtom,
   isCreateProjectOpenAtom,
 } from '../../atoms/index.js';
 import {
   useProjectsQuery,
   useProjectTypesQuery,
+  useProjectLabelsQuery,
+  usePromptsQuery,
   useSyncProjectMutation,
+  useUpdateProjectLabelsMutation,
+  useUpdateProjectScriptTemplateMutation,
   useDeleteProjectMutation,
   useOpenFolderMutation,
 } from '../../lib/hook/queries/index.js';
 import { ProjectListView } from '../PipelinePage/ProjectListView.js';
 import { ProjectTypeManagerModal } from '../../components/ProjectTypeManagerModal/index.js';
+import { ProjectLabelManagerModal } from '../../components/ProjectLabelManagerModal/index.js';
+import { extractProjectLabelIds } from '../../components/ProjectLabelBadge/index.js';
+import { extractProjectScriptTemplateId } from '../../components/ProjectScriptBadge/index.js';
 import { CreateProjectModal } from '../../components/CreateProjectModal/index.js';
 import { calculateCompletedSteps } from '../../components/TabPipelineTracker/pipelineUtils.js';
 
@@ -29,10 +39,17 @@ export const ProjectsPage: React.FC = () => {
   const [, setGlobalActiveProjectId] = useAtom(activeProjectIdAtom);
   const [searchQuery, setSearchQuery] = useAtom(projectSearchQueryAtom);
   const [filterProjectType, setFilterProjectType] = useAtom(projectTypeFilterAtom);
+  const [filterProjectLabel, setFilterProjectLabel] = useAtom(projectLabelFilterAtom);
+  const [filterScriptTemplate, setFilterScriptTemplate] = useAtom(
+    projectScriptTemplateFilterAtom
+  );
   const [filterStatus, setFilterStatus] = useAtom(projectStatusFilterAtom);
   const [sortOption, setSortOption] = useAtom(projectSortOptionAtom);
   const [isProjectTypeManagerOpen, setIsProjectTypeManagerOpen] = useAtom(
     isProjectTypeManagerOpenAtom
+  );
+  const [isProjectLabelManagerOpen, setIsProjectLabelManagerOpen] = useAtom(
+    isProjectLabelManagerOpenAtom
   );
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useAtom(isCreateProjectOpenAtom);
 
@@ -41,8 +58,12 @@ export const ProjectsPage: React.FC = () => {
   // Queries & Mutations
   const { data: projects = [], isLoading: isLoadingProjects } = useProjectsQuery();
   const { data: projectTypes = [] } = useProjectTypesQuery();
+  const { data: projectLabels = [] } = useProjectLabelsQuery();
+  const { data: scriptTemplates = [] } = usePromptsQuery('SCRIPT');
 
   const syncProjectMutation = useSyncProjectMutation();
+  const updateProjectLabelsMutation = useUpdateProjectLabelsMutation();
+  const updateProjectScriptTemplateMutation = useUpdateProjectScriptTemplateMutation();
   const deleteProjectMutation = useDeleteProjectMutation();
   const openFolderMutation = useOpenFolderMutation();
 
@@ -61,6 +82,24 @@ export const ProjectsPage: React.FC = () => {
               ? p.projectTypeId._id || p.projectTypeId.code
               : p.projectTypeId;
           if (typeId !== filterProjectType) return false;
+        }
+
+        if (filterProjectLabel !== 'all') {
+          const pLabelIds = extractProjectLabelIds(p.labelIds);
+          if (filterProjectLabel === 'unlabeled') {
+            if (pLabelIds.length > 0) return false;
+          } else if (!pLabelIds.includes(filterProjectLabel)) {
+            return false;
+          }
+        }
+
+        if (filterScriptTemplate !== 'all') {
+          const pScriptId = extractProjectScriptTemplateId(p.scriptPromptTemplateId);
+          if (filterScriptTemplate === 'unassigned') {
+            if (pScriptId) return false;
+          } else if (pScriptId !== filterScriptTemplate) {
+            return false;
+          }
         }
 
         const { completed, total } = calculateCompletedSteps(p);
@@ -87,7 +126,37 @@ export const ProjectsPage: React.FC = () => {
         }
         return 0;
       });
-  }, [projects, searchQuery, filterProjectType, filterStatus, sortOption]);
+  }, [
+    projects,
+    searchQuery,
+    filterProjectType,
+    filterProjectLabel,
+    filterScriptTemplate,
+    filterStatus,
+    sortOption,
+  ]);
+
+  const handleUpdateProjectLabels = async (projectId: string, labelIds: string[]) => {
+    try {
+      await updateProjectLabelsMutation.mutateAsync({ id: projectId, labelIds });
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Không thể cập nhật label cho dự án');
+    }
+  };
+
+  const handleUpdateProjectScriptTemplate = async (
+    projectId: string,
+    scriptPromptTemplateId: string | null
+  ) => {
+    try {
+      await updateProjectScriptTemplateMutation.mutateAsync({
+        id: projectId,
+        scriptPromptTemplateId,
+      });
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Không thể cập nhật kịch bản cho dự án');
+    }
+  };
 
   const handleOpenDetail = (projectId: string) => {
     setGlobalActiveProjectId(projectId);
@@ -143,6 +212,8 @@ export const ProjectsPage: React.FC = () => {
         projects={projects}
         filteredProjects={filteredProjects}
         projectTypes={projectTypes}
+        projectLabels={projectLabels}
+        scriptTemplates={scriptTemplates}
         isLoadingProjects={isLoadingProjects}
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
@@ -150,21 +221,34 @@ export const ProjectsPage: React.FC = () => {
         setFilterStatus={setFilterStatus}
         filterProjectType={filterProjectType}
         setFilterProjectType={setFilterProjectType}
+        filterProjectLabel={filterProjectLabel}
+        setFilterProjectLabel={setFilterProjectLabel}
+        filterScriptTemplate={filterScriptTemplate}
+        setFilterScriptTemplate={setFilterScriptTemplate}
         sortOption={sortOption}
         setSortOption={setSortOption}
         syncingProjectId={syncingProjectId}
         onOpenCreateProject={() => setIsCreateProjectOpen(true)}
         onOpenTypeManager={() => setIsProjectTypeManagerOpen(true)}
+        onOpenLabelManager={() => setIsProjectLabelManagerOpen(true)}
         onOpenDetail={handleOpenDetail}
         onQuickSync={handleQuickSync}
         onOpenFolder={handleOpenFolder}
         onDeleteProject={handleDeleteProject}
+        onUpdateProjectLabels={handleUpdateProjectLabels}
+        onUpdateProjectScriptTemplate={handleUpdateProjectScriptTemplate}
       />
 
       {/* Project Type Manager Modal */}
       <ProjectTypeManagerModal
         isOpen={isProjectTypeManagerOpen}
         onClose={() => setIsProjectTypeManagerOpen(false)}
+      />
+
+      {/* Project Label Manager Modal */}
+      <ProjectLabelManagerModal
+        isOpen={isProjectLabelManagerOpen}
+        onClose={() => setIsProjectLabelManagerOpen(false)}
       />
 
       {/* Create Project Modal */}
@@ -174,6 +258,10 @@ export const ProjectsPage: React.FC = () => {
         onOpenTypeManager={() => {
           setIsCreateProjectOpen(false);
           setIsProjectTypeManagerOpen(true);
+        }}
+        onOpenLabelManager={() => {
+          setIsCreateProjectOpen(false);
+          setIsProjectLabelManagerOpen(true);
         }}
         onSuccess={(newProjectId) => {
           setGlobalActiveProjectId(newProjectId);

@@ -18,6 +18,7 @@ import {
 import { TabVideoTools } from '../../components/TabVideoTools/index.js';
 import { TabWatermarkRemover } from '../../components/TabWatermarkRemover/index.js';
 import { AudioWaveformPlayer } from '../../components/AudioWaveformPlayer/index.js';
+import { TtsLoudnessControl } from '../../components/TtsLoudnessControl/index.js';
 import { CapCutEditorModal } from '../../components/CapCutEditorModal/index.js';
 import {
   useTTSStatusQuery,
@@ -70,6 +71,8 @@ const QuickTTSStudio: React.FC = () => {
   const [selectedModel, setSelectedModel] = useState('vieneu/v3-turbo');
   const [selectedSpeaker, setSelectedSpeaker] = useState('');
   const [pauseDuration, setPauseDuration] = useState(0.25);
+  const [enableLoudness, setEnableLoudness] = useState(false);
+  const [targetLufs, setTargetLufs] = useState(-14);
 
   const [activeTask, setActiveTask] = useState<IActiveTtsTask | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -163,6 +166,7 @@ const QuickTTSStudio: React.FC = () => {
         enable_chunking: textInput.trim().split(/\s+/).length > 1000,
         chunk_size_words: 2500,
         output_format: 'mp3',
+        target_lufs: enableLoudness ? targetLufs : undefined,
       });
 
       const data = res.data;
@@ -230,70 +234,80 @@ const QuickTTSStudio: React.FC = () => {
       </div>
 
       {/* Model & Voice Configuration Controls */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-5 rounded-2xl bg-studio-900 border border-studio-800">
-        <div>
-          <label className="text-xs font-semibold text-slate-300 block mb-1.5">
-            Mô hình Voice (Model)
-          </label>
-          <select
-            value={selectedModel}
-            onChange={(e) => setSelectedModel(e.target.value)}
-            disabled={!isServerReady || isSubmitting}
-            className="w-full bg-studio-950 border border-studio-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition-colors"
-          >
-            {models.map((m) => (
-              <option key={m.name} value={m.name}>
-                {m.description || m.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="text-xs font-semibold text-slate-300 block mb-1.5">
-            Giọng đọc (Speaker ID)
-          </label>
-          {isLoadingSpeakers ? (
-            <div className="h-9 rounded-xl bg-studio-950 border border-studio-800 flex items-center px-3 text-xs text-slate-500">
-              Đang tải danh sách giọng...
-            </div>
-          ) : speakerList && speakerList.length > 0 ? (
+      <div className="p-5 rounded-2xl bg-studio-900 border border-studio-800 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+              Mô hình Voice (Model)
+            </label>
             <select
-              value={selectedSpeaker}
-              onChange={(e) => setSelectedSpeaker(e.target.value)}
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
               disabled={!isServerReady || isSubmitting}
               className="w-full bg-studio-950 border border-studio-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition-colors"
             >
-              {speakerList.map((s: string) => (
-                <option key={s} value={s}>
-                  Giọng: {s}
+              {models.map((m) => (
+                <option key={m.name} value={m.name}>
+                  {m.description || m.name}
                 </option>
               ))}
             </select>
-          ) : (
-            <div className="h-9 rounded-xl bg-studio-950 border border-studio-800 flex items-center px-3 text-xs text-slate-400">
-              Đơn giọng (Mặc định)
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+              Giọng đọc (Speaker ID)
+            </label>
+            {isLoadingSpeakers ? (
+              <div className="h-9 rounded-xl bg-studio-950 border border-studio-800 flex items-center px-3 text-xs text-slate-500">
+                Đang tải danh sách giọng...
+              </div>
+            ) : speakerList && speakerList.length > 0 ? (
+              <select
+                value={selectedSpeaker}
+                onChange={(e) => setSelectedSpeaker(e.target.value)}
+                disabled={!isServerReady || isSubmitting}
+                className="w-full bg-studio-950 border border-studio-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition-colors"
+              >
+                {speakerList.map((s: string) => (
+                  <option key={s} value={s}>
+                    Giọng: {s}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="h-9 rounded-xl bg-studio-950 border border-studio-800 flex items-center px-3 text-xs text-slate-400">
+                Đơn giọng (Mặc định)
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-semibold text-slate-300">
+                Khoảng nghỉ câu ({pauseDuration}s)
+              </label>
             </div>
-          )}
+            <input
+              type="range"
+              min="0.05"
+              max="1.5"
+              step="0.05"
+              value={pauseDuration}
+              onChange={(e) => setPauseDuration(parseFloat(e.target.value))}
+              disabled={!isServerReady || isSubmitting}
+              className="w-full accent-indigo-500 mt-2 cursor-pointer"
+            />
+          </div>
         </div>
 
-        <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-semibold text-slate-300">
-              Khoảng nghỉ câu ({pauseDuration}s)
-            </label>
-          </div>
-          <input
-            type="range"
-            min="0.05"
-            max="1.5"
-            step="0.05"
-            value={pauseDuration}
-            onChange={(e) => setPauseDuration(parseFloat(e.target.value))}
-            disabled={!isServerReady || isSubmitting}
-            className="w-full accent-indigo-500 mt-2 cursor-pointer"
-          />
-        </div>
+        <TtsLoudnessControl
+          enabled={enableLoudness}
+          targetLufs={targetLufs}
+          disabled={!isServerReady || isSubmitting}
+          onToggle={setEnableLoudness}
+          onChangeLufs={setTargetLufs}
+        />
       </div>
 
       {/* Textarea Input */}

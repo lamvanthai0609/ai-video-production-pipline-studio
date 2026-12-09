@@ -7,11 +7,15 @@ import { getTTSTaskStatus } from '../../lib/service/api.js';
 import {
   useProjectsQuery,
   useProjectQuery,
+  useProjectLabelsQuery,
+  usePromptsQuery,
   useSrtInfoQuery,
   useAuditScenesQuery,
   useSyncProjectMutation,
   useRecreateProjectFolderMutation,
   useToggleStepVerificationMutation,
+  useUpdateProjectLabelsMutation,
+  useUpdateProjectScriptTemplateMutation,
   useDeleteProjectMutation,
   useOpenFolderMutation,
   useUploadAudioMutation,
@@ -31,6 +35,7 @@ import { CapCutEditorModal } from '../../components/CapCutEditorModal/index.js';
 import { FolderRecoveryModal } from '../../components/FolderRecoveryModal/index.js';
 import { Step2TTSModal } from '../../components/Step2TTSModal/index.js';
 import { CreateProjectModal } from '../../components/CreateProjectModal/index.js';
+import { extractProjectScriptTemplateId } from '../../components/ProjectScriptBadge/index.js';
 
 export const ProjectDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -54,6 +59,8 @@ export const ProjectDetailPage: React.FC = () => {
   } = useProjectQuery(id || null);
 
   const { data: projects = [] } = useProjectsQuery();
+  const { data: projectLabels = [] } = useProjectLabelsQuery();
+  const { data: scriptTemplates = [] } = usePromptsQuery('SCRIPT');
 
   const currentProject = projectDetailData?.project || null;
   const folderMissing = projectDetailData?.folderMissing || false;
@@ -77,6 +84,8 @@ export const ProjectDetailPage: React.FC = () => {
   const syncProjectMutation = useSyncProjectMutation();
   const recreateFolderMutation = useRecreateProjectFolderMutation();
   const toggleVerifyMutation = useToggleStepVerificationMutation();
+  const updateProjectLabelsMutation = useUpdateProjectLabelsMutation();
+  const updateProjectScriptTemplateMutation = useUpdateProjectScriptTemplateMutation();
   const deleteProjectMutation = useDeleteProjectMutation();
   const openFolderMutation = useOpenFolderMutation();
   const uploadAudioMutation = useUploadAudioMutation();
@@ -162,6 +171,20 @@ export const ProjectDetailPage: React.FC = () => {
       });
     } catch (err: any) {
       console.error('Toggle verify error:', err);
+    }
+  };
+
+  const handleUpdateProjectScriptTemplate = async (
+    projectId: string,
+    scriptPromptTemplateId: string | null
+  ) => {
+    try {
+      await updateProjectScriptTemplateMutation.mutateAsync({
+        id: projectId,
+        scriptPromptTemplateId,
+      });
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Không thể cập nhật kịch bản cho dự án');
     }
   };
 
@@ -261,6 +284,14 @@ export const ProjectDetailPage: React.FC = () => {
     }
   };
 
+  const handleUpdateProjectLabels = async (projectId: string, labelIds: string[]) => {
+    try {
+      await updateProjectLabelsMutation.mutateAsync({ id: projectId, labelIds });
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Không thể cập nhật label cho dự án');
+    }
+  };
+
   const handleCopyPrompt = (index: string, promptText: string) => {
     navigator.clipboard.writeText(promptText);
     setCopiedPromptIndex(index);
@@ -296,6 +327,8 @@ export const ProjectDetailPage: React.FC = () => {
       <ProjectDetailView
         currentProject={currentProject}
         projects={projects}
+        projectLabels={projectLabels}
+        scriptTemplates={scriptTemplates}
         selectedProjectId={id}
         folderMissing={folderMissing}
         muxSuccessNotice={muxSuccessNotice}
@@ -307,6 +340,8 @@ export const ProjectDetailPage: React.FC = () => {
         activeTtsTask={activeTtsTask}
         onBackToList={() => navigate('/project')}
         onSelectProject={(newId) => navigate(`/project/detail/${newId}`)}
+        onUpdateLabels={handleUpdateProjectLabels}
+        onUpdateScriptTemplate={handleUpdateProjectScriptTemplate}
         onOpenCreateProject={() => setIsCreateProjectOpen(true)}
         onManualSync={handleManualSync}
         onOpenFolder={(e) => handleOpenFolder(e)}
@@ -363,6 +398,7 @@ export const ProjectDetailPage: React.FC = () => {
           onClose={() => setIsScriptGenModalOpen(false)}
           projectId={currentProject._id}
           projectTitle={currentProject.title}
+          defaultTemplateId={extractProjectScriptTemplateId(currentProject.scriptPromptTemplateId)}
           onSuccess={handleManualSync}
         />
       )}

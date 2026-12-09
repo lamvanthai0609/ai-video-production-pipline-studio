@@ -5,6 +5,9 @@ from typing import Any, Dict, List, Optional
 from app.tts_engine import engine
 
 
+MAX_TASK_HISTORY = 50
+
+
 class TaskManager:
     def __init__(self):
         self.tasks: Dict[str, dict] = {}
@@ -12,9 +15,20 @@ class TaskManager:
         # Chạy 1 task TTS tại 1 thời điểm trên GPU để tránh out-of-memory (OOM)
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
+    def _prune_old_tasks_locked(self) -> None:
+        if len(self.tasks) < MAX_TASK_HISTORY:
+            return
+        finished_statuses = {"completed", "failed", "cancelled"}
+        for tid in list(self.tasks.keys()):
+            if len(self.tasks) < MAX_TASK_HISTORY:
+                break
+            if self.tasks[tid].get("status") in finished_statuses:
+                del self.tasks[tid]
+
     def create_task(self) -> str:
         task_id = str(uuid.uuid4())
         with self.lock:
+            self._prune_old_tasks_locked()
             self.tasks[task_id] = {
                 "task_id": task_id,
                 "status": "pending",
@@ -63,6 +77,7 @@ class TaskManager:
         pause_duration: float = 0.25,
         enable_chunking: bool = False,
         chunk_size_words: int = 2500,
+        target_lufs: Optional[float] = None,
     ):
         def _run():
             try:
@@ -95,6 +110,7 @@ class TaskManager:
                     pause_duration=pause_duration,
                     enable_chunking=enable_chunking,
                     chunk_size_words=chunk_size_words,
+                    target_lufs=target_lufs,
                     task_id=task_id,
                     progress_callback=progress_callback,
                     is_cancelled=is_cancelled,

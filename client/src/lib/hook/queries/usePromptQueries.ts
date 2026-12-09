@@ -41,6 +41,7 @@ export const useUpdatePromptMutation = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.prompts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
     },
   });
 };
@@ -54,6 +55,7 @@ export const useDeletePromptMutation = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.prompts.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
     },
   });
 };

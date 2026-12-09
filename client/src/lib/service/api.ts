@@ -4,9 +4,11 @@ import {
   IChatSession,
   IVideoProject,
   IProjectType,
+  IProjectLabel,
   IProjectStepConfig,
   ISystemStatus,
   IAppSettings,
+  IFlowImageStatus,
   ISceneAuditResult,
   ISrtParseResult,
   IToolImageItem,
@@ -98,10 +100,19 @@ export const clearAllChatSessions = () =>
 
 // Video Projects
 export const getProjects = () => api.get<IVideoProject[]>('/projects');
-export const createProject = (data: { title: string; customSlug?: string; projectTypeId?: string }) =>
-  api.post<IVideoProject>('/projects', data);
+export const createProject = (data: {
+  title: string;
+  customSlug?: string;
+  projectTypeId?: string;
+  labelIds?: string[];
+  scriptPromptTemplateId?: string | null;
+}) => api.post<IVideoProject>('/projects', data);
 export const updateProjectProjectType = (id: string, projectTypeId: string) =>
   api.put<IVideoProject>(`/projects/${id}/type`, { projectTypeId });
+export const updateProjectLabels = (id: string, labelIds: string[]) =>
+  api.put<IVideoProject>(`/projects/${id}/labels`, { labelIds });
+export const updateProjectScriptTemplate = (id: string, scriptPromptTemplateId: string | null) =>
+  api.put<IVideoProject>(`/projects/${id}/script-template`, { scriptPromptTemplateId });
 export const deleteProject = (id: string, deleteFolder?: boolean) =>
   api.delete<{ success: boolean; message: string }>(`/projects/${id}`, {
     params: { deleteFolder: deleteFolder ? 'true' : 'false' },
@@ -127,6 +138,15 @@ export const updateProjectType = (
 ) => api.put<IProjectType>(`/project-types/${id}`, data);
 export const deleteProjectType = (id: string) =>
   api.delete<{ success: boolean; message: string }>(`/project-types/${id}`);
+
+// Project Labels
+export const getProjectLabels = () => api.get<IProjectLabel[]>('/project-labels');
+export const createProjectLabel = (data: { name: string; color: string }) =>
+  api.post<IProjectLabel>('/project-labels', data);
+export const updateProjectLabel = (id: string, data: { name?: string; color?: string }) =>
+  api.put<IProjectLabel>(`/project-labels/${id}`, data);
+export const deleteProjectLabel = (id: string) =>
+  api.delete<{ success: boolean; message: string }>(`/project-labels/${id}`);
 export const getProject = (id: string) =>
   api.get<{ project: IVideoProject; folderMissing: boolean; message?: string }>(`/projects/${id}`);
 export const syncProject = (id: string) =>
@@ -382,6 +402,7 @@ export const synthesizeTTS = (
         enable_chunking?: boolean;
         chunk_size_words?: number;
         output_format?: 'mp3' | 'wav';
+        target_lufs?: number | null;
       }
 ) => {
   if (data instanceof FormData) {
@@ -404,3 +425,21 @@ export const applyTTSOutputToProject = (projectId: string, taskId: string) =>
     `/tts/projects/${projectId}/apply-output`,
     { taskId }
   );
+
+// Google Flow Image Microservice
+export const getFlowImageStatus = () => api.get<IFlowImageStatus>('/flow-image/status');
+export const startFlowImageService = (payload?: { projectId?: string; flowUrl?: string }) =>
+  api.post<{ success: boolean; message: string; status: IFlowImageStatus }>('/flow-image/start', payload || {});
+export const stopFlowImageService = () =>
+  api.post<{ success: boolean; message: string; status: IFlowImageStatus }>('/flow-image/stop');
+export const openFlowAuthWindow = (flowUrl?: string) =>
+  api.post<{ success: boolean; message: string }>('/flow-image/auth/open', { flowUrl });
+export const closeFlowAuthWindow = () =>
+  api.post<{ success: boolean; message: string }>('/flow-image/auth/close');
+export const getFlowImageLogs = () => api.get<{ logs: string[] }>('/flow-image/logs');
+export const clearFlowImageLogs = () => api.post<{ success: boolean }>('/flow-image/logs/clear');
+export const getGenerateScenesStreamUrl = (projectId: string) =>
+  `${API_BASE_URL}/pipeline/${projectId}/generate-scenes`;
+
+export const getGenerateImagePromptsStreamUrl = (projectId: string) =>
+  `${API_BASE_URL}/pipeline/${projectId}/generate-image-prompts-stream`;

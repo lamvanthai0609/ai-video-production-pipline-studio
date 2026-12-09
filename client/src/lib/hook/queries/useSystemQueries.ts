@@ -13,6 +13,11 @@ import {
   clearTTSOutputs,
   getTTSLogs,
   clearTTSLogs,
+  getFlowImageStatus,
+  startFlowImageService,
+  stopFlowImageService,
+  getFlowImageLogs,
+  clearFlowImageLogs,
 } from '../../service/api.js';
 import { queryKeys } from './queryKeys.js';
 import { IAppSettings, ITTSModelItem } from '../../interface/index.js';
@@ -172,6 +177,69 @@ export const useClearTTSLogsMutation = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tts.logs });
+    },
+  });
+};
+
+// Google Flow Image Microservice Hooks
+export const useFlowImageStatusQuery = (options?: { refetchInterval?: number | false }) => {
+  return useQuery({
+    queryKey: queryKeys.flowImage.status,
+    queryFn: async () => {
+      const res = await getFlowImageStatus();
+      return res.data;
+    },
+    refetchInterval: options?.refetchInterval ?? 5000,
+  });
+};
+
+export const useStartFlowImageMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload?: { projectId?: string; flowUrl?: string }) => {
+      const res = await startFlowImageService(payload);
+      return res.data;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.flowImage.status });
+    },
+  });
+};
+
+export const useStopFlowImageMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await stopFlowImageService();
+      return res.data;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.flowImage.status });
+    },
+  });
+};
+
+export const useFlowImageLogsQuery = (options?: { refetchInterval?: number | false; enabled?: boolean }) => {
+  return useQuery({
+    queryKey: queryKeys.flowImage.logs,
+    queryFn: async () => {
+      const res = await getFlowImageLogs();
+      return res.data.logs || [];
+    },
+    refetchInterval: options?.refetchInterval ?? 2000,
+    enabled: options?.enabled ?? true,
+  });
+};
+
+export const useClearFlowImageLogsMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await clearFlowImageLogs();
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.flowImage.logs });
     },
   });
 };

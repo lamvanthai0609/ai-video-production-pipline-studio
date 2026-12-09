@@ -9,8 +9,20 @@ import {
   Play,
   CheckCircle2,
 } from 'lucide-react';
-import { IVideoProject } from '../../../lib/interface/index.js';
+import { IVideoProject, IProjectLabel, IPromptTemplate } from '../../../lib/interface/index.js';
 import { ProjectTypeBadge } from '../../ProjectTypeBadge/index.js';
+import {
+  ProjectLabelBadge,
+  ProjectLabelPicker,
+  resolveProjectLabels,
+  extractProjectLabelIds,
+} from '../../ProjectLabelBadge/index.js';
+import {
+  ProjectScriptBadge,
+  ProjectScriptPicker,
+  resolveProjectScriptTemplate,
+  extractProjectScriptTemplateId,
+} from '../../ProjectScriptBadge/index.js';
 import {
   getProjectConfiguredSteps,
   calculateCompletedSteps,
@@ -18,20 +30,28 @@ import {
 
 interface ProjectCardProps {
   project: IVideoProject;
+  projectLabels: IProjectLabel[];
+  scriptTemplates: IPromptTemplate[];
   isSyncing: boolean;
   onOpenDetail: (id: string) => void;
   onQuickSync: (e: React.MouseEvent, id: string) => void;
   onOpenFolder: (e: React.MouseEvent, folderPath: string) => void;
   onDelete: (e: React.MouseEvent, id: string, title: string) => void;
+  onUpdateLabels: (projectId: string, labelIds: string[]) => void;
+  onUpdateScriptTemplate: (projectId: string, scriptPromptTemplateId: string | null) => void;
 }
 
 export const ProjectCard: React.FC<ProjectCardProps> = ({
   project,
+  projectLabels,
+  scriptTemplates,
   isSyncing,
   onOpenDetail,
   onQuickSync,
   onOpenFolder,
   onDelete,
+  onUpdateLabels,
+  onUpdateScriptTemplate,
 }) => {
   const { completed, total, percentage } = calculateCompletedSteps(project);
   const configuredSteps = getProjectConfiguredSteps(project);
@@ -61,17 +81,48 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   const currentStepNumber =
     currentStepIndex !== -1 ? currentStepIndex + 1 : total;
 
+  const resolvedLabels = resolveProjectLabels(project.labelIds, projectLabels);
+  const selectedLabelIds = extractProjectLabelIds(project.labelIds);
+  const resolvedScriptTemplate = resolveProjectScriptTemplate(
+    project.scriptPromptTemplateId,
+    scriptTemplates
+  );
+  const selectedScriptTemplateId = extractProjectScriptTemplateId(project.scriptPromptTemplateId);
+
   return (
     <div
       onClick={() => onOpenDetail(project._id)}
       className="p-5 rounded-2xl bg-studio-900 border border-studio-800 hover:border-indigo-500/50 hover:shadow-xl hover:shadow-indigo-500/5 transition-all duration-200 cursor-pointer group flex flex-col h-full relative select-none"
     >
-      {/* Top Header: Badge & ⋯ Menu */}
-      <div className="flex items-center justify-between gap-3 mb-2.5">
-        <ProjectTypeBadge projectType={project.projectTypeId} showStepCount={false} />
+      {/* Top Header: Badge & Label/Script Pickers + ⋯ Menu */}
+      <div className="flex items-start justify-between gap-2 mb-2.5">
+        <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+          <ProjectTypeBadge projectType={project.projectTypeId} showStepCount={false} />
+          {resolvedScriptTemplate && (
+            <ProjectScriptBadge template={resolvedScriptTemplate} />
+          )}
+          {resolvedLabels.map((lbl) => (
+            <ProjectLabelBadge key={lbl._id} label={lbl} />
+          ))}
+        </div>
 
-        {/* ⋯ More Actions Menu */}
-        <div className="relative" ref={menuRef} onClick={(e) => e.stopPropagation()}>
+        {/* Script Picker + Label Picker + ⋯ More Actions Menu */}
+        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <ProjectScriptPicker
+            selectedId={selectedScriptTemplateId}
+            allTemplates={scriptTemplates}
+            onChange={(nextId) => onUpdateScriptTemplate(project._id, nextId)}
+            buttonTitle="Gán / sửa kịch bản cho dự án"
+          />
+
+          <ProjectLabelPicker
+            selectedIds={selectedLabelIds}
+            allLabels={projectLabels}
+            onChange={(nextIds) => onUpdateLabels(project._id, nextIds)}
+            buttonTitle="Gán / sửa label kênh"
+          />
+
+          <div className="relative" ref={menuRef}>
           <button
             type="button"
             onClick={() => setIsMenuOpen(!isMenuOpen)}
@@ -127,6 +178,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               </button>
             </div>
           )}
+          </div>
         </div>
       </div>
 

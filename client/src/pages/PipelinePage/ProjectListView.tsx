@@ -6,15 +6,26 @@ import {
   ArrowUpDown,
   Filter,
   Folder,
+  Tag,
+  FileCode2,
 } from 'lucide-react';
-import { IVideoProject, IProjectType } from '../../lib/interface/index.js';
+import {
+  IVideoProject,
+  IProjectType,
+  IProjectLabel,
+  IPromptTemplate,
+} from '../../lib/interface/index.js';
 import { ProjectCard } from '../../components/TabPipelineTracker/components/ProjectCard.js';
+import { extractProjectLabelIds } from '../../components/ProjectLabelBadge/index.js';
+import { extractProjectScriptTemplateId } from '../../components/ProjectScriptBadge/index.js';
 import { calculateCompletedSteps } from '../../components/TabPipelineTracker/pipelineUtils.js';
 
 interface ProjectListViewProps {
   projects: IVideoProject[];
   filteredProjects: IVideoProject[];
   projectTypes: IProjectType[];
+  projectLabels: IProjectLabel[];
+  scriptTemplates: IPromptTemplate[];
   isLoadingProjects: boolean;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
@@ -22,21 +33,33 @@ interface ProjectListViewProps {
   setFilterStatus: (s: 'all' | 'in_progress' | 'completed' | 'new') => void;
   filterProjectType: string;
   setFilterProjectType: (t: string) => void;
+  filterProjectLabel: string;
+  setFilterProjectLabel: (l: string) => void;
+  filterScriptTemplate: string;
+  setFilterScriptTemplate: (s: string) => void;
   sortOption: 'newest' | 'oldest' | 'name' | 'progress';
   setSortOption: (opt: 'newest' | 'oldest' | 'name' | 'progress') => void;
   syncingProjectId: string | null;
   onOpenCreateProject: () => void;
   onOpenTypeManager: () => void;
+  onOpenLabelManager: () => void;
   onOpenDetail: (id: string) => void;
   onQuickSync: (e: React.MouseEvent, id: string) => void;
   onOpenFolder: (e: React.MouseEvent, folderPath: string) => void;
   onDeleteProject: (e: React.MouseEvent, id: string, title: string) => void;
+  onUpdateProjectLabels: (projectId: string, labelIds: string[]) => void;
+  onUpdateProjectScriptTemplate: (
+    projectId: string,
+    scriptPromptTemplateId: string | null
+  ) => void;
 }
 
 export const ProjectListView: React.FC<ProjectListViewProps> = ({
   projects,
   filteredProjects,
   projectTypes,
+  projectLabels,
+  scriptTemplates,
   isLoadingProjects,
   searchQuery,
   setSearchQuery,
@@ -44,15 +67,22 @@ export const ProjectListView: React.FC<ProjectListViewProps> = ({
   setFilterStatus,
   filterProjectType,
   setFilterProjectType,
+  filterProjectLabel,
+  setFilterProjectLabel,
+  filterScriptTemplate,
+  setFilterScriptTemplate,
   sortOption,
   setSortOption,
   syncingProjectId,
   onOpenCreateProject,
   onOpenTypeManager,
+  onOpenLabelManager,
   onOpenDetail,
   onQuickSync,
   onOpenFolder,
   onDeleteProject,
+  onUpdateProjectLabels,
+  onUpdateProjectScriptTemplate,
 }) => {
   // Quick metrics calculations
   const totalProjects = projects.length;
@@ -95,7 +125,15 @@ export const ProjectListView: React.FC<ProjectListViewProps> = ({
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            onClick={onOpenLabelManager}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-studio-850 hover:bg-studio-800 text-slate-200 text-xs font-semibold border border-studio-800 transition-colors shadow-sm"
+          >
+            <Tag className="w-3.5 h-3.5 text-amber-400" />
+            <span>Quản Lý Label</span>
+          </button>
+
           <button
             onClick={onOpenTypeManager}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-studio-850 hover:bg-studio-800 text-slate-200 text-xs font-semibold border border-studio-800 transition-colors shadow-sm"
@@ -105,6 +143,7 @@ export const ProjectListView: React.FC<ProjectListViewProps> = ({
           </button>
 
           <button
+            data-testid="create-project-open-btn"
             onClick={onOpenCreateProject}
             className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white text-xs font-semibold shadow-md shadow-indigo-600/30 transition-all"
           >
@@ -179,6 +218,58 @@ export const ProjectListView: React.FC<ProjectListViewProps> = ({
           </select>
         </div>
 
+        {/* Project Label Filter Select */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Tag className="w-3.5 h-3.5 text-amber-400" />
+          <select
+            value={filterProjectLabel}
+            onChange={(e) => setFilterProjectLabel(e.target.value)}
+            className="bg-studio-950 border border-studio-800 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer"
+          >
+            <option value="all">Tất cả label ({projects.length})</option>
+            <option value="unlabeled">
+              Chưa gắn label (
+              {projects.filter((p) => extractProjectLabelIds(p.labelIds).length === 0).length})
+            </option>
+            {projectLabels.map((lbl) => {
+              const count = projects.filter((p) =>
+                extractProjectLabelIds(p.labelIds).includes(lbl._id)
+              ).length;
+              return (
+                <option key={lbl._id} value={lbl._id}>
+                  {lbl.name} ({count})
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        {/* Project Script Template Filter Select */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <FileCode2 className="w-3.5 h-3.5 text-emerald-400" />
+          <select
+            value={filterScriptTemplate}
+            onChange={(e) => setFilterScriptTemplate(e.target.value)}
+            className="bg-studio-950 border border-studio-800 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer max-w-[180px]"
+          >
+            <option value="all">Tất cả kịch bản ({projects.length})</option>
+            <option value="unassigned">
+              Chưa chọn kịch bản (
+              {projects.filter((p) => !extractProjectScriptTemplateId(p.scriptPromptTemplateId)).length})
+            </option>
+            {scriptTemplates.map((tpl) => {
+              const count = projects.filter(
+                (p) => extractProjectScriptTemplateId(p.scriptPromptTemplateId) === tpl._id
+              ).length;
+              return (
+                <option key={tpl._id} value={tpl._id}>
+                  {tpl.title} ({count})
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
         {/* Sort Dropdown */}
         <div className="flex items-center gap-1.5 shrink-0">
           <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
@@ -223,11 +314,15 @@ export const ProjectListView: React.FC<ProjectListViewProps> = ({
             <ProjectCard
               key={proj._id}
               project={proj}
+              projectLabels={projectLabels}
+              scriptTemplates={scriptTemplates}
               isSyncing={syncingProjectId === proj._id}
               onOpenDetail={onOpenDetail}
               onQuickSync={onQuickSync}
               onOpenFolder={onOpenFolder}
               onDelete={onDeleteProject}
+              onUpdateLabels={onUpdateProjectLabels}
+              onUpdateScriptTemplate={onUpdateProjectScriptTemplate}
             />
           ))}
         </div>

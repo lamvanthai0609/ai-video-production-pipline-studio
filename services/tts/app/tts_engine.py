@@ -1,4 +1,6 @@
+import gc
 import json
+import math
 import os
 import re
 import shutil
@@ -98,6 +100,96 @@ def parse_srt_time(time_str: str) -> float:
         except ValueError:
             return 0.0
     return 0.0
+
+
+def normalize_audio_loudness(
+    wav_path: str,
+    target_lufs: Optional[float],
+    sample_rate: int = 48000,
+    true_peak: float = -1.5,
+    lra: float = 11.0,
+) -> bool:
+    """Chuẩn hóa âm lượng file WAV theo chuẩn EBU R128 (LUFS) bằng FFmpeg loudnorm 2-pass."""
+    if target_lufs is None:
+        return True
+
+    clamped_lufs = max(-30.0, min(-5.0, float(target_lufs)))
+    src_path = Path(wav_path)
+    tmp_wav = src_path.with_name(f"{src_path.stem}_loudnorm_{uuid.uuid4().hex[:6]}.wav")
+
+    try:
+        pass1_filter = f"loudnorm=I={clamped_lufs}:TP={true_peak}:LRA={lra}:print_format=json"
+        pass1_cmd = [
+            "ffmpeg", "-y", "-hide_banner",
+            "-i", str(wav_path),
+            "-af", pass1_filter,
+            "-f", "null", "-",
+        ]
+        pass1_res = subprocess.run(
+            pass1_cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+        measured: Optional[Dict[str, str]] = None
+        if pass1_res.returncode == 0 and pass1_res.stderr:
+            matches = re.findall(r"\{[^{}]*\"input_i\"[^{}]*\}", pass1_res.stderr, re.DOTALL)
+            if matches:
+                try:
+                    parsed = json.loads(matches[-1])
+                    required_keys = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+                    if all(k in parsed and math.isfinite(float(parsed[k])) for k in required_keys):
+                        measured = {k: str(parsed[k]) for k in required_keys}
+                except Exception:
+                    measured = None
+
+        if measured is not None:
+            pass2_filter = (
+                f"loudnorm=I={clamped_lufs}:TP={true_peak}:LRA={lra}"
+                f":measured_I={measured['input_i']}"
+                f":measured_LRA={measured['input_lra']}"
+                f":measured_TP={measured['input_tp']}"
+                f":measured_thresh={measured['input_thresh']}"
+                f":offset={measured['target_offset']}"
+                f":linear=true"
+            )
+        else:
+            pass2_filter = f"loudnorm=I={clamped_lufs}:TP={true_peak}:LRA={lra}"
+
+        pass2_cmd = [
+            "ffmpeg", "-y", "-hide_banner",
+            "-i", str(wav_path),
+            "-af", pass2_filter,
+            "-ar", str(sample_rate),
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            str(tmp_wav),
+        ]
+        pass2_res = subprocess.run(
+            pass2_cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+        if pass2_res.returncode == 0 and tmp_wav.exists() and tmp_wav.stat().st_size > 44:
+            os.replace(tmp_wav, src_path)
+            return True
+
+        print(f"[FFmpeg Loudnorm Error]: {pass2_res.stderr.strip()}")
+        return False
+    except Exception as e:
+        print(f"[FFmpeg Loudnorm Error]: {e}")
+        return False
+    finally:
+        if tmp_wav.exists():
+            try:
+                tmp_wav.unlink()
+            except Exception:
+                pass
 
 
 def convert_wav_to_mp3(wav_path: str, mp3_path: str, bitrate: str = "128k") -> bool:
@@ -221,9 +313,24 @@ class TTSEngine:
             result.append({**m, "is_downloaded": m["name"] in self.loaded_models})
         return result
 
+    def unload_other_models(self, keep_model_name: Optional[str] = None) -> None:
+        """Giải phóng các model TTS không còn dùng khỏi RAM/VRAM để tránh chiếm dụng GPU."""
+        keys_to_remove = [k for k in self.loaded_models.keys() if k != keep_model_name]
+        if not keys_to_remove:
+            return
+        for k in keys_to_remove:
+            print(f"[*] Giải phóng mô hình {k} khỏi bộ nhớ...")
+            del self.loaded_models[k]
+        gc.collect()
+        if self.device == "cuda" and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
     def load_model(self, model_name: str):
         if model_name in self.loaded_models:
             return self.loaded_models[model_name]
+
+        # Chỉ giữ tối đa 1 model active trên GPU/RAM tại một thời điểm
+        self.unload_other_models(keep_model_name=model_name)
 
         if model_name.startswith("vieneu"):
             if not HAS_VIENEU:
@@ -269,6 +376,7 @@ class TTSEngine:
     def _synthesize_sentence_batch(
         self,
         sentences: List[str],
+        output_wav_path: str,
         model_name: str,
         speaker: Optional[str] = None,
         language: Optional[str] = None,
@@ -277,10 +385,11 @@ class TTSEngine:
         time_offset: float = 0.0,
         progress_callback: Optional[Callable[[int], None]] = None,
         is_cancelled: Optional[Callable[[], bool]] = None,
-    ) -> Tuple[np.ndarray, List[str], int, float]:
+    ) -> Tuple[List[str], int, float]:
         """
-        Synthesizes a list of sentences into audio array and SRT lines.
-        Returns: (audio_array, srt_lines, sample_rate, chunk_duration)
+        Synthesizes a list of sentences directly to a WAV file on disk (streaming) and builds SRT lines.
+        Avoids holding large float32 audio arrays in RAM.
+        Returns: (srt_lines, sample_rate, chunk_duration)
         """
         if model_name.startswith("vieneu"):
             vieneu = self.load_model(model_name)
@@ -289,86 +398,67 @@ class TTSEngine:
             if "—" in voice:
                 voice = voice.split("—")[0].replace("⭐", "").strip()
 
-            audio_segments = []
-            srt_lines = []
-            current_time = time_offset
-            silence_padding = np.zeros(int(sample_rate * pause_duration), dtype=np.float32)
+            def infer_fn(sent: str):
+                return vieneu.infer(sent, voice=voice)
+        else:
+            tts = self.load_model(model_name)
+            sample_rate = tts.synthesizer.output_sample_rate
+            kwargs = {}
+            if tts.is_multi_speaker and speaker:
+                kwargs["speaker"] = speaker
+            if tts.is_multi_lingual and language:
+                kwargs["language"] = language
 
-            for i, sentence in enumerate(sentences):
-                if is_cancelled and is_cancelled():
-                    raise InterruptedError("Tác vụ đã bị hủy bởi người dùng.")
+            def infer_fn(sent: str):
+                return tts.tts(text=sent, **kwargs)
 
-                wav = vieneu.infer(sentence, voice=voice)
-                wav_arr = np.array(wav, dtype=np.float32)
-
-                duration = len(wav_arr) / sample_rate
-                start_time = current_time
-                end_time = start_time + duration
-
-                seq_num = sentence_offset + i + 1
-                srt_lines.append(f"{seq_num}")
-                srt_lines.append(f"{format_time_srt(start_time)} --> {format_time_srt(end_time)}")
-                srt_lines.append(sentence)
-                srt_lines.append("")
-
-                audio_segments.append(wav_arr)
-                if i < len(sentences) - 1:
-                    audio_segments.append(silence_padding)
-                    current_time = end_time + pause_duration
-                else:
-                    current_time = end_time
-
-                if progress_callback:
-                    progress_callback(sentence_offset + i + 1)
-
-            full_audio = np.concatenate(audio_segments) if audio_segments else np.zeros(0, dtype=np.float32)
-            chunk_duration = current_time - time_offset
-            return full_audio, srt_lines, sample_rate, chunk_duration
-
-        # Standard Coqui TTS
-        tts = self.load_model(model_name)
-        sample_rate = tts.synthesizer.output_sample_rate
-        kwargs = {}
-        if tts.is_multi_speaker and speaker:
-            kwargs["speaker"] = speaker
-        if tts.is_multi_lingual and language:
-            kwargs["language"] = language
-
-        audio_segments = []
-        srt_lines = []
+        srt_lines: List[str] = []
         current_time = time_offset
         silence_padding = np.zeros(int(sample_rate * pause_duration), dtype=np.float32)
 
-        for i, sentence in enumerate(sentences):
-            if is_cancelled and is_cancelled():
-                raise InterruptedError("Tác vụ đã bị hủy bởi người dùng.")
+        try:
+            with sf.SoundFile(
+                output_wav_path,
+                mode="w",
+                samplerate=sample_rate,
+                channels=1,
+                subtype="PCM_16",
+            ) as wav_file, torch.inference_mode():
+                for i, sentence in enumerate(sentences):
+                    if is_cancelled and is_cancelled():
+                        raise InterruptedError("Tác vụ đã bị hủy bởi người dùng.")
 
-            wav = tts.tts(text=sentence, **kwargs)
-            wav_arr = np.array(wav, dtype=np.float32)
+                    wav = infer_fn(sentence)
+                    wav_arr = np.asarray(wav, dtype=np.float32)
 
-            duration = len(wav_arr) / sample_rate
-            start_time = current_time
-            end_time = start_time + duration
+                    duration = len(wav_arr) / sample_rate
+                    start_time = current_time
+                    end_time = start_time + duration
 
-            seq_num = sentence_offset + i + 1
-            srt_lines.append(f"{seq_num}")
-            srt_lines.append(f"{format_time_srt(start_time)} --> {format_time_srt(end_time)}")
-            srt_lines.append(sentence)
-            srt_lines.append("")
+                    seq_num = sentence_offset + i + 1
+                    srt_lines.append(f"{seq_num}")
+                    srt_lines.append(f"{format_time_srt(start_time)} --> {format_time_srt(end_time)}")
+                    srt_lines.append(sentence)
+                    srt_lines.append("")
 
-            audio_segments.append(wav_arr)
-            if i < len(sentences) - 1:
-                audio_segments.append(silence_padding)
-                current_time = end_time + pause_duration
-            else:
-                current_time = end_time
+                    wav_file.write(wav_arr)
+                    if i < len(sentences) - 1 and len(silence_padding) > 0:
+                        wav_file.write(silence_padding)
+                        current_time = end_time + pause_duration
+                    else:
+                        current_time = end_time
 
-            if progress_callback:
-                progress_callback(sentence_offset + i + 1)
+                    if progress_callback:
+                        progress_callback(sentence_offset + i + 1)
+        except Exception:
+            try:
+                Path(output_wav_path).unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise
 
-        full_audio = np.concatenate(audio_segments) if audio_segments else np.zeros(0, dtype=np.float32)
         chunk_duration = current_time - time_offset
-        return full_audio, srt_lines, sample_rate, chunk_duration
+        return srt_lines, sample_rate, chunk_duration
 
     def synthesize_to_files(
         self,
@@ -382,6 +472,7 @@ class TTSEngine:
         pause_duration: float = 0.25,
         enable_chunking: bool = False,
         chunk_size_words: int = 2500,
+        target_lufs: Optional[float] = None,
         task_id: Optional[str] = None,
         progress_callback: Optional[Callable[[int, int, int, int], None]] = None,
         is_cancelled: Optional[Callable[[], bool]] = None,
@@ -406,8 +497,9 @@ class TTSEngine:
                 if progress_callback:
                     progress_callback(cur, total_sentences, 1, 1)
 
-            audio_arr, srt_lines, sample_rate, duration = self._synthesize_sentence_batch(
+            srt_lines, sample_rate, duration = self._synthesize_sentence_batch(
                 sentences=sentences,
+                output_wav_path=output_wav_path,
                 model_name=model_name,
                 speaker=speaker,
                 language=language,
@@ -418,12 +510,13 @@ class TTSEngine:
                 is_cancelled=is_cancelled,
             )
 
-            # Lưu WAV
-            sf.write(output_wav_path, audio_arr, sample_rate)
-
             # Lưu SRT
             with open(output_srt_path, "w", encoding="utf-8") as f:
                 f.write("\n".join(srt_lines))
+
+            # Chuẩn hóa Loudness nếu được cấu hình
+            if target_lufs is not None:
+                normalize_audio_loudness(output_wav_path, target_lufs=target_lufs, sample_rate=sample_rate)
 
             # Convert sang MP3 nếu có đường dẫn MP3
             if output_mp3_path:
@@ -468,6 +561,10 @@ class TTSEngine:
                     with open(chunk_meta, "r", encoding="utf-8") as mf:
                         meta_data = json.load(mf)
                         chunk_duration = meta_data.get("duration", 0.0)
+                        cached_lufs = meta_data.get("target_lufs")
+
+                    if cached_lufs != target_lufs:
+                        raise ValueError("Mức Loudness thay đổi, cần render lại phân đoạn.")
 
                     # Đọc nội dung SRT đã lưu
                     with open(chunk_srt, "r", encoding="utf-8") as sf_file:
@@ -499,8 +596,9 @@ class TTSEngine:
                 if progress_callback:
                     progress_callback(cur_total, total_sentences, chunk_num, total_chunks)
 
-            c_audio_arr, c_srt_lines, sample_rate, c_duration = self._synthesize_sentence_batch(
+            c_srt_lines, sample_rate, c_duration = self._synthesize_sentence_batch(
                 sentences=chunk_sentences,
+                output_wav_path=str(chunk_wav),
                 model_name=model_name,
                 speaker=speaker,
                 language=language,
@@ -511,8 +609,9 @@ class TTSEngine:
                 is_cancelled=is_cancelled,
             )
 
-            # Lưu WAV tạm cho chunk
-            sf.write(str(chunk_wav), c_audio_arr, sample_rate)
+            # Chuẩn hóa Loudness cho chunk trước khi nén MP3
+            if target_lufs is not None:
+                normalize_audio_loudness(str(chunk_wav), target_lufs=target_lufs, sample_rate=sample_rate)
 
             # Nén WAV thành MP3 cho chunk
             convert_wav_to_mp3(str(chunk_wav), str(chunk_mp3))
@@ -530,7 +629,15 @@ class TTSEngine:
 
             # Lưu metadata của chunk
             with open(chunk_meta, "w", encoding="utf-8") as cmf:
-                json.dump({"chunk": chunk_num, "duration": c_duration, "sentences": len(chunk_sentences)}, cmf)
+                json.dump(
+                    {
+                        "chunk": chunk_num,
+                        "duration": c_duration,
+                        "sentences": len(chunk_sentences),
+                        "target_lufs": target_lufs,
+                    },
+                    cmf,
+                )
 
             if chunk_srt_text.strip():
                 master_srt_lines.append(chunk_srt_text.strip())

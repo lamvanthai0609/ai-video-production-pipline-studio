@@ -3,6 +3,9 @@ import path from 'path';
 import sharp from 'sharp';
 import { removeLogoWithFfmpeg } from './ffmpegService.js';
 
+// Cap libvips memory/file cache to prevent RAM bloat and Windows file-descriptor locks during large batches
+sharp.cache({ memory: 50, files: 0, items: 50 });
+
 export type WatermarkMode = 'auto' | 'gemini-sparkle' | 'flow-ai' | 'custom';
 export type WatermarkAlgorithm = 'auto' | 'reverse-alpha' | 'smart-inpaint' | 'ffmpeg-delogo';
 
@@ -200,8 +203,7 @@ function getDefaultPadding(
 
 async function getEffectiveDimensions(filePath: string): Promise<{ width: number; height: number } | null> {
   try {
-    const buf = fs.readFileSync(filePath);
-    const meta = await sharp(buf).metadata();
+    const meta = await sharp(filePath).metadata();
     if (!meta.width || !meta.height) return null;
     const rotated = meta.orientation !== undefined && meta.orientation >= 5;
     return {
@@ -310,8 +312,7 @@ async function detectConsensusForSameSizeGroup(
 
   for (const filePath of sampledPaths) {
     try {
-      const buf = fs.readFileSync(filePath);
-      const rawGrey = await sharp(buf)
+      const rawGrey = await sharp(filePath)
         .rotate()
         .extract({ left: roiX, top: roiY, width: roiW, height: roiH })
         .greyscale()
@@ -651,8 +652,7 @@ async function extractExactAlphaMapForGroup(
   const allPatches: CleanPatch[] = [];
   for (const fp of sampledPaths) {
     try {
-      const fileBuf = fs.readFileSync(fp);
-      const buf = await sharp(fileBuf)
+      const buf = await sharp(fp)
         .rotate()
         .extract({ left: exX, top: exY, width: exW, height: exH })
         .ensureAlpha()
@@ -2117,7 +2117,7 @@ export async function removeWatermarkFromImage(
       };
     }
 
-    const inputBuffer = fs.readFileSync(inputPath);
+    const inputBuffer = await fs.promises.readFile(inputPath);
     const { data, info } = await sharp(inputBuffer)
       .rotate()
       .ensureAlpha()
@@ -2125,7 +2125,7 @@ export async function removeWatermarkFromImage(
       .toBuffer({ resolveWithObject: true });
 
     const raw: RawImageBuffer = {
-      data: new Uint8Array(data),
+      data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
       width: info.width,
       height: info.height,
       channels: 4,
@@ -2393,38 +2393,43 @@ export async function batchRemoveWatermarks(
     }
   }
 
-  for (const inputPath of filePaths) {
+  const orderedResults: IBatchWatermarkItemResult[] = new Array(filePaths.length);
+  const BATCH_CONCURRENCY = 3;
+  let nextIdx = 0;
+
+  const processOne = async (idx: number): Promise<void> => {
+    const inputPath = filePaths[idx];
     const fileName = path.basename(inputPath);
     if (!fs.existsSync(inputPath)) {
       failedCount++;
-      results.push({
+      orderedResults[idx] = {
         inputPath,
         fileName,
         success: false,
         processingMs: 0,
         error: 'File không tồn tại',
-      });
-      continue;
+      };
+      return;
     }
 
     if (outputMode === 'overwrite-project' && projectFolderPath) {
       const scenesDir = path.join(projectFolderPath, 'scenes');
       if (!isPathInsideDir(inputPath, scenesDir)) {
         failedCount++;
-        results.push({
+        orderedResults[idx] = {
           inputPath,
           fileName,
           success: false,
           processingMs: 0,
           error: 'Đường dẫn ảnh nằm ngoài thư mục scenes/ của dự án.',
-        });
-        continue;
+        };
+        return;
       }
 
       if (createBackup && backupFolder) {
         const backupPath = path.join(backupFolder, fileName);
         if (!fs.existsSync(backupPath)) {
-          fs.copyFileSync(inputPath, backupPath);
+          await fs.promises.copyFile(inputPath, backupPath);
         }
       }
     }
@@ -2449,7 +2454,7 @@ export async function batchRemoveWatermarks(
       } else {
         processedCount++;
       }
-      results.push({
+      orderedResults[idx] = {
         inputPath,
         outputPath: itemRes.outputPath,
         fileName,
@@ -2459,19 +2464,31 @@ export async function batchRemoveWatermarks(
         confidence: itemRes.confidence,
         region: itemRes.region,
         processingMs: itemRes.processingMs,
-      });
+      };
     } else {
       failedCount++;
-      results.push({
+      orderedResults[idx] = {
         inputPath,
         fileName,
         success: false,
         region: itemRes.region,
         processingMs: itemRes.processingMs,
         error: itemRes.error,
-      });
+      };
     }
-  }
+  };
+
+  const workerCount = Math.max(1, Math.min(BATCH_CONCURRENCY, filePaths.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= filePaths.length) break;
+        await processOne(idx);
+      }
+    })
+  );
+  results.push(...orderedResults);
 
   return {
     success: failedCount === 0 && (processedCount > 0 || skippedCount > 0),

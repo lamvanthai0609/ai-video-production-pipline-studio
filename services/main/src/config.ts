@@ -13,4 +13,5 @@ export const CONFIG = {
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
   DEFAULT_GEMINI_MODEL: process.env.DEFAULT_GEMINI_MODEL || 'gemini-3.5-flash',
   DEFAULT_PROJECTS_ROOT_DIR: process.env.DEFAULT_PROJECTS_ROOT_DIR || 'D:/YouTube_Projects',
+  FLOW_IMAGE_SERVICE_URL: process.env.FLOW_IMAGE_SERVICE_URL || 'http://127.0.0.1:8001',
 };

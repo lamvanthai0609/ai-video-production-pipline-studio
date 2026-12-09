@@ -110,6 +110,7 @@ export const StepAudioCard: React.FC<StepAudioCardProps> = ({
             ) : activeTtsTask?.projectId === projectId && activeTtsTask.status === 'completed' ? (
               <button
                 type="button"
+                data-testid="step-audio-open-tts-btn"
                 onClick={onOpenTTSModal}
                 title="Đã tạo audio & subtitle xong! Nhấn để nghe thử & lưu vào dự án"
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-md shadow-emerald-600/30 transition-all hover:scale-[1.02] whitespace-nowrap"
@@ -120,6 +121,7 @@ export const StepAudioCard: React.FC<StepAudioCardProps> = ({
             ) : (
               <button
                 type="button"
+                data-testid="step-audio-open-tts-btn"
                 onClick={onOpenTTSModal}
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 transition-all hover:scale-[1.02] whitespace-nowrap"
               >

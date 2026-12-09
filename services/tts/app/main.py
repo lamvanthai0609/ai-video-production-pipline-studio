@@ -1,3 +1,4 @@
+import math
 import os
 import signal
 import sys
@@ -80,7 +81,14 @@ async def create_synthesis_task(
     enable_chunking: bool = Form(False, description="Tự động chia nhỏ kịch bản và render theo phân đoạn"),
     chunk_size_words: int = Form(2500, description="Số từ mỗi phân đoạn (mặc định ~2500 từ tương đương ~10-12 phút)"),
     output_format: str = Form("mp3", description="Định dạng xuất âm thanh: mp3 hoặc wav"),
+    target_lufs: Optional[float] = Form(None, description="Mức Loudness mục tiêu (LUFS, ví dụ -14). Để trống để giữ gốc theo model."),
 ):
+    if target_lufs is not None and (not math.isfinite(target_lufs) or target_lufs < -30.0 or target_lufs > -5.0):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Giá trị target_lufs phải nằm trong khoảng từ -30 đến -5 LUFS.",
+        )
+
     final_text = ""
     # Ưu tiên đọc từ file nếu có file upload
     if file is not None:
@@ -115,6 +123,7 @@ async def create_synthesis_task(
         pause_duration=pause_duration,
         enable_chunking=enable_chunking,
         chunk_size_words=chunk_size_words,
+        target_lufs=target_lufs,
     )
 
     return {

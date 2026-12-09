@@ -1,11 +1,16 @@
 import mongoose, { Document, Schema } from 'mongoose';
 import { IProjectSteps, IProjectType } from '../types/index.js';
+import { IPromptTemplateDoc } from './PromptTemplate.js';
 
 export interface IVideoProjectDoc extends Document {
   title: string;
   slug: string;
   folderPath: string;
   projectTypeId?: mongoose.Types.ObjectId | IProjectType;
+  labelIds?: mongoose.Types.ObjectId[];
+  scriptPromptTemplateId?: mongoose.Types.ObjectId | IPromptTemplateDoc | null;
+  flowProjectId?: string;
+  flowProjectUrl?: string;
   steps: IProjectSteps;
   createdAt: Date;
   updatedAt: Date;
@@ -26,6 +31,10 @@ const VideoProjectSchema = new Schema<IVideoProjectDoc>(
     slug: { type: String, required: true, unique: true, index: true },
     folderPath: { type: String, required: true },
     projectTypeId: { type: Schema.Types.ObjectId, ref: 'ProjectType' },
+    labelIds: { type: [{ type: Schema.Types.ObjectId, ref: 'ProjectLabel' }], default: [] },
+    scriptPromptTemplateId: { type: Schema.Types.ObjectId, ref: 'PromptTemplate', default: null },
+    flowProjectId: { type: String, default: '' },
+    flowProjectUrl: { type: String, default: '' },
     steps: {
       step1_script: {
         completed: { type: Boolean, default: false },

@@ -49,7 +49,7 @@ router.get('/settings', async (_req: Request, res: Response) => {
 // PUT /api/system/settings
 router.put('/settings', async (req: Request, res: Response) => {
   try {
-    const { projectsRootDir, geminiModel, geminiApiKey } = req.body;
+    const { projectsRootDir, geminiModel, geminiApiKey, imageProvider, flowUrl, flowModelName } = req.body;
     let settings = await AppSettings.findOne();
 
     if (!settings) {
@@ -57,11 +57,17 @@ router.put('/settings', async (req: Request, res: Response) => {
         projectsRootDir: projectsRootDir || CONFIG.DEFAULT_PROJECTS_ROOT_DIR,
         geminiModel: geminiModel || CONFIG.DEFAULT_GEMINI_MODEL,
         geminiApiKey: geminiApiKey || '',
+        imageProvider: imageProvider || 'google_flow',
+        flowUrl: flowUrl || 'https://flow.google.com/',
+        flowModelName: flowModelName || '',
       });
     } else {
       if (projectsRootDir !== undefined) settings.projectsRootDir = projectsRootDir;
       if (geminiModel !== undefined) settings.geminiModel = geminiModel;
       if (geminiApiKey !== undefined) settings.geminiApiKey = geminiApiKey;
+      if (imageProvider !== undefined) settings.imageProvider = imageProvider;
+      if (flowUrl !== undefined) settings.flowUrl = flowUrl;
+      if (flowModelName !== undefined) settings.flowModelName = flowModelName;
     }
 
     await settings.save();

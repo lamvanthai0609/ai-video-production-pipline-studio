@@ -25,6 +25,7 @@ class SynthesizeRequest(BaseModel):
     enable_chunking: bool = Field(False, description="Tự động chia nhỏ kịch bản và render theo phân đoạn")
     chunk_size_words: int = Field(2500, description="Số từ mỗi phân đoạn (mặc định ~2500 từ tương đương ~10-12 phút)")
     output_format: str = Field("mp3", description="Định dạng xuất ưu tiên: mp3 hoặc wav")
+    target_lufs: Optional[float] = Field(None, ge=-30.0, le=-5.0, description="Mức Loudness mục tiêu (LUFS, EBU R128). Để None để giữ âm lượng gốc theo model.")
 
 
 class ChunkInfoItem(BaseModel):

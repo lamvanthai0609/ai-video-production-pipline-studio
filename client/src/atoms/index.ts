@@ -50,6 +50,18 @@ export const projectTypeFilterAtom = atomWithStorage<string>(
   undefined,
   { getOnInit: true }
 );
+export const projectLabelFilterAtom = atomWithStorage<string>(
+  'studio_project_label_filter',
+  'all',
+  undefined,
+  { getOnInit: true }
+);
+export const projectScriptTemplateFilterAtom = atomWithStorage<string>(
+  'studio_project_script_template_filter',
+  'all',
+  undefined,
+  { getOnInit: true }
+);
 export const projectStatusFilterAtom = atomWithStorage<ProjectFilterStatusType>(
   'studio_project_status_filter',
   'all',
@@ -65,6 +77,7 @@ export const projectSortOptionAtom = atomWithStorage<ProjectSortOptionType>(
 
 // Global Modals State
 export const isProjectTypeManagerOpenAtom = atom<boolean>(false);
+export const isProjectLabelManagerOpenAtom = atom<boolean>(false);
 export const isCreateProjectOpenAtom = atom<boolean>(false);
 export const isSettingsOpenAtom = atom<boolean>(false);
 export const isSidebarCollapsedAtom = atom<boolean>(false);

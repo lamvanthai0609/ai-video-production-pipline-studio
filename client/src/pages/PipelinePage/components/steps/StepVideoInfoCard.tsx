@@ -139,6 +139,7 @@ export const StepVideoInfoCard: React.FC<StepVideoInfoCardProps> = ({
           {isExpanded && (
             <button
               type="button"
+              data-testid="video-info-save-btn"
               onClick={handleSave}
               disabled={updateInfoMutation.isPending}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 transition-all disabled:opacity-50"
@@ -192,6 +193,7 @@ export const StepVideoInfoCard: React.FC<StepVideoInfoCardProps> = ({
             </div>
             <input
               type="text"
+              data-testid="video-info-title-input"
               value={videoTitle}
               onChange={(e) => setVideoTitle(e.target.value)}
               placeholder="Nhập tiêu đề video..."
@@ -224,6 +226,7 @@ export const StepVideoInfoCard: React.FC<StepVideoInfoCardProps> = ({
             </div>
             <textarea
               rows={4}
+              data-testid="video-info-description-input"
               value={videoDescription}
               onChange={(e) => setVideoDescription(e.target.value)}
               placeholder="Nhập mô tả chi tiết cho video..."
@@ -259,6 +262,7 @@ export const StepVideoInfoCard: React.FC<StepVideoInfoCardProps> = ({
             </div>
             <input
               type="text"
+              data-testid="video-info-tags-input"
               value={tags}
               onChange={(e) => setTags(e.target.value)}
               placeholder="Ví dụ: lịch sử, khoa học, người nguyên thủy, ..."
@@ -279,6 +283,7 @@ export const StepVideoInfoCard: React.FC<StepVideoInfoCardProps> = ({
               <span>{thumbnailFileName ? 'Đổi ảnh' : 'Tải ảnh lên'}</span>
               <input
                 type="file"
+                data-testid="video-info-thumbnail-input"
                 accept="image/*"
                 onChange={handleThumbUpload}
                 className="hidden"
@@ -287,7 +292,7 @@ export const StepVideoInfoCard: React.FC<StepVideoInfoCardProps> = ({
           </div>
 
           {thumbnailFileName ? (
-            <div className="relative rounded-xl overflow-hidden border border-studio-700 bg-studio-950 aspect-video group">
+            <div data-testid="video-info-thumbnail-preview" className="relative rounded-xl overflow-hidden border border-studio-700 bg-studio-950 aspect-video group">
               <img
                 src={getMediaStreamUrl(projectId, thumbnailFileName)}
                 alt="Video Thumbnail"
@@ -309,6 +314,7 @@ export const StepVideoInfoCard: React.FC<StepVideoInfoCardProps> = ({
               </span>
               <input
                 type="file"
+                data-testid="video-info-thumbnail-input"
                 accept="image/*"
                 onChange={handleThumbUpload}
                 className="hidden"

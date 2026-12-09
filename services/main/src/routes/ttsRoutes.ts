@@ -141,6 +141,19 @@ router.post('/synthesize', upload.single('file'), async (req: Request, res: Resp
     if (req.body.enable_chunking !== undefined) form.append('enable_chunking', String(req.body.enable_chunking));
     if (req.body.chunk_size_words) form.append('chunk_size_words', String(req.body.chunk_size_words));
     if (req.body.output_format) form.append('output_format', String(req.body.output_format));
+    if (
+      req.body.target_lufs !== undefined &&
+      req.body.target_lufs !== null &&
+      req.body.target_lufs !== ''
+    ) {
+      const parsedLufs = Number(req.body.target_lufs);
+      if (!Number.isFinite(parsedLufs) || parsedLufs < -30 || parsedLufs > -5) {
+        return res
+          .status(400)
+          .json({ error: 'Giá trị Loudness (target_lufs) phải nằm trong khoảng -30 đến -5 LUFS' });
+      }
+      form.append('target_lufs', String(parsedLufs));
+    }
 
     const ttsRes = await fetch('http://127.0.0.1:8000/api/synthesize', {
       method: 'POST',

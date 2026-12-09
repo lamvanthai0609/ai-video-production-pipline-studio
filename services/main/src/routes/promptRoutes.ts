@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { PromptTemplate } from '../models/PromptTemplate.js';
+import { VideoProject } from '../models/VideoProject.js';
 
 const router = Router();
 
@@ -70,6 +71,10 @@ router.delete('/:id', async (req: Request, res: Response) => {
   try {
     const template = await PromptTemplate.findByIdAndDelete(req.params.id);
     if (!template) return res.status(404).json({ error: 'Prompt template not found' });
+    await VideoProject.updateMany(
+      { scriptPromptTemplateId: template._id },
+      { $set: { scriptPromptTemplateId: null } }
+    );
     res.json({ success: true, message: 'Template deleted' });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

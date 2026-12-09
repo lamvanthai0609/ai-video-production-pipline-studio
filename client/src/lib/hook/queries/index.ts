@@ -4,5 +4,6 @@ export * from './usePromptQueries.js';
 export * from './useChatQueries.js';
 export * from './useProjectQueries.js';
 export * from './useProjectTypeQueries.js';
+export * from './useProjectLabelQueries.js';
 export * from './usePipelineQueries.js';
 export * from './useToolQueries.js';

@@ -3,6 +3,8 @@ import {
   getProjects,
   getProject,
   createProject,
+  updateProjectLabels,
+  updateProjectScriptTemplate,
   deleteProject,
   syncProject,
   recreateProjectFolder,
@@ -38,12 +40,56 @@ export const useProjectQuery = (projectId?: string | null) => {
 export const useCreateProjectMutation = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { title: string; customSlug?: string; projectTypeId?: string }) => {
+    mutationFn: async (data: {
+      title: string;
+      customSlug?: string;
+      projectTypeId?: string;
+      labelIds?: string[];
+      scriptPromptTemplateId?: string | null;
+    }) => {
       const res = await createProject(data);
       return res.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+    },
+  });
+};
+
+export const useUpdateProjectLabelsMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, labelIds }: { id: string; labelIds: string[] }) => {
+      const res = await updateProjectLabels(id, labelIds);
+      return res.data;
+    },
+    onSuccess: (data, variables) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      queryClient.setQueryData(queryKeys.projects.detail(variables.id), (prev: any) =>
+        prev ? { ...prev, project: data } : prev
+      );
+    },
+  });
+};
+
+export const useUpdateProjectScriptTemplateMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      scriptPromptTemplateId,
+    }: {
+      id: string;
+      scriptPromptTemplateId: string | null;
+    }) => {
+      const res = await updateProjectScriptTemplate(id, scriptPromptTemplateId);
+      return res.data;
+    },
+    onSuccess: (data, variables) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      queryClient.setQueryData(queryKeys.projects.detail(variables.id), (prev: any) =>
+        prev ? { ...prev, project: data } : prev
+      );
     },
   });
 };

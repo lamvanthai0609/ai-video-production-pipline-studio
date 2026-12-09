@@ -21,6 +21,8 @@ import {
   Terminal,
   Copy,
   Check,
+  Sparkles,
+  LogIn,
 } from 'lucide-react';
 import { ISystemStatus } from '../../lib/interface/index.js';
 import {
@@ -33,7 +35,13 @@ import {
   useClearTTSOutputsMutation,
   useTTSLogsQuery,
   useClearTTSLogsMutation,
+  useFlowImageStatusQuery,
+  useStartFlowImageMutation,
+  useStopFlowImageMutation,
+  useFlowImageLogsQuery,
+  useClearFlowImageLogsMutation,
 } from '../../lib/hook/queries/index.js';
+import { openFlowAuthWindow } from '../../lib/service/api.js';
 import { useTheme } from '../../lib/hook/useTheme.js';
 
 interface SettingsModalProps {
@@ -81,6 +89,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     enabled: isOpen,
   });
   const clearLogsMutation = useClearTTSLogsMutation();
+
+  // Google Flow Image Microservice Hooks & State
+  const { data: flowStatus } = useFlowImageStatusQuery({
+    refetchInterval: isOpen ? 3000 : false,
+  });
+  const startFlowMutation = useStartFlowImageMutation();
+  const stopFlowMutation = useStopFlowImageMutation();
+  const [flowActionMessage, setFlowActionMessage] = useState<string | null>(null);
+  const [isOpeningFlowAuth, setIsOpeningFlowAuth] = useState(false);
+  const { data: flowLogs = [] } = useFlowImageLogsQuery({
+    refetchInterval: isOpen ? 2000 : false,
+    enabled: isOpen,
+  });
+  const clearFlowLogsMutation = useClearFlowImageLogsMutation();
+
+  const handleStartFlow = async () => {
+    setFlowActionMessage(null);
+    try {
+      const res = await startFlowMutation.mutateAsync();
+      setFlowActionMessage(res.message || 'Đã khởi động Flow Image Microservice thành công!');
+    } catch (err: any) {
+      setFlowActionMessage(err.response?.data?.error || 'Lỗi khi khởi động Flow Image service');
+    }
+  };
+
+  const handleStopFlow = async () => {
+    setFlowActionMessage(null);
+    try {
+      const res = await stopFlowMutation.mutateAsync();
+      setFlowActionMessage(res.message || 'Đã dừng Flow Image Microservice.');
+    } catch (err: any) {
+      setFlowActionMessage(err.response?.data?.error || 'Lỗi khi tắt Flow Image service');
+    }
+  };
+
+  const handleOpenFlowAuth = async () => {
+    setIsOpeningFlowAuth(true);
+    setFlowActionMessage(null);
+    try {
+      const res = await openFlowAuthWindow();
+      setFlowActionMessage(res.data.message);
+    } catch (err: any) {
+      setFlowActionMessage(err.response?.data?.error || 'Không thể mở Chrome đăng nhập');
+    } finally {
+      setIsOpeningFlowAuth(false);
+    }
+  };
 
   useEffect(() => {
     if (logContainerRef.current) {
@@ -329,7 +384,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <p className="text-[11px] text-slate-400">Dịch vụ Python tổng hợp giọng nói & subtitle (Port 8000)</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+                  <div data-testid="tts-status-badge" className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
                     {ttsStatus?.online ? (
                       <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950/60 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
@@ -411,6 +466,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <button
                         type="button"
+                        data-testid="tts-start-btn"
                         onClick={handleStartTTS}
                         disabled={startTTSMutation.isPending || ttsStatus?.status === 'starting'}
                         className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors disabled:opacity-50 shadow-sm shadow-emerald-600/20 whitespace-nowrap shrink-0"
@@ -430,6 +486,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </span>
                       <button
                         type="button"
+                        data-testid="tts-stop-btn"
                         onClick={handleStopTTS}
                         disabled={stopTTSMutation.isPending || ttsStatus?.status === 'stopping'}
                         className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors disabled:opacity-50 shadow-sm shadow-rose-600/20 whitespace-nowrap shrink-0"
@@ -570,6 +627,133 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                         );
                       })
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Google Flow Image Microservice Control Card */}
+              <div className="p-3.5 sm:p-4 bg-studio-950 rounded-xl border border-studio-800 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`p-2 rounded-lg shrink-0 ${
+                        flowStatus?.online ? 'bg-emerald-500/10 text-emerald-400' : 'bg-studio-800 text-slate-400'
+                      }`}
+                    >
+                      <Sparkles className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-semibold text-slate-200">Google Flow Image Microservice</h4>
+                      <p className="text-[11px] text-slate-400">Dịch vụ tự động sinh ảnh qua Google Flow & Chrome Profile (Port 8001)</p>
+                    </div>
+                  </div>
+                  <div data-testid="tts-status-badge" className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+                    {flowStatus?.online ? (
+                      <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950/60 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                        Đang Chạy (Online)
+                      </span>
+                    ) : flowStatus?.status === 'starting' || startFlowMutation.isPending ? (
+                      <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-950/60 text-amber-400 border border-amber-500/30 whitespace-nowrap">
+                        <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
+                        Đang khởi động...
+                      </span>
+                    ) : flowStatus?.status === 'stopping' || stopFlowMutation.isPending ? (
+                      <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-950/60 text-rose-400 border border-rose-500/30 whitespace-nowrap">
+                        <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
+                        Đang tắt...
+                      </span>
+                    ) : (
+                      <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-studio-800 text-slate-400 border border-studio-700 whitespace-nowrap">
+                        Đã Tắt (Offline)
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {flowActionMessage && (
+                  <p className="text-[11px] text-indigo-300 font-medium">{flowActionMessage}</p>
+                )}
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+                  {!flowStatus?.online ? (
+                    <>
+                      <span className="text-[11px] text-slate-400">
+                        Khởi chạy qua <code className="text-slate-300">run.bat</code> (Playwright + Chrome Profile)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleStartFlow}
+                        disabled={startFlowMutation.isPending || flowStatus?.status === 'starting'}
+                        className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors disabled:opacity-50 shadow-sm shadow-emerald-600/20 whitespace-nowrap shrink-0"
+                      >
+                        {startFlowMutation.isPending || flowStatus?.status === 'starting' ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5" />
+                        )}
+                        <span>Bật Flow Image Service</span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="w-full flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={handleOpenFlowAuth}
+                        disabled={isOpeningFlowAuth}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-studio-800 hover:bg-studio-700 border border-studio-700 text-sky-300 transition-colors disabled:opacity-50"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        <span>{isOpeningFlowAuth ? 'Đang mở...' : 'Mở Chrome đăng nhập'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleStopFlow}
+                        disabled={stopFlowMutation.isPending || flowStatus?.status === 'stopping'}
+                        className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors disabled:opacity-50 shadow-sm shadow-rose-600/20 whitespace-nowrap shrink-0"
+                      >
+                        {stopFlowMutation.isPending || flowStatus?.status === 'stopping' ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Power className="w-3.5 h-3.5" />
+                        )}
+                        <span>Tắt Flow Image Service</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Flow Logs Viewer */}
+                <div className="pt-2.5 border-t border-studio-800/80 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300">
+                      <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Log Tiến Trình Flow Image:</span>
+                      <span className="text-[10px] font-normal text-slate-500">({flowLogs.length} dòng)</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => clearFlowLogsMutation.mutate()}
+                      disabled={flowLogs.length === 0 || clearFlowLogsMutation.isPending}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] text-slate-400 hover:text-white bg-studio-900 border border-studio-800 hover:bg-studio-800 transition-colors disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Xóa</span>
+                    </button>
+                  </div>
+                  <div className="w-full h-24 overflow-y-auto bg-black/90 border border-studio-800/90 rounded-lg p-2 font-mono text-[11px] leading-relaxed select-text space-y-0.5 text-slate-300">
+                    {flowLogs.length === 0 ? (
+                      <div className="h-full flex items-center justify-center text-slate-600 text-[11px] italic">
+                        Chưa có log tiến trình. Nhấn "Bật Flow Image Service" để bắt đầu ghi nhận log.
+                      </div>
+                    ) : (
+                      flowLogs.map((line, idx) => (
+                        <div key={idx} className="whitespace-pre-wrap break-all">
+                          {line}
+                        </div>
+                      ))
                     )}
                   </div>
                 </div>

@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
+import mongoose from 'mongoose';
 import { VideoProject } from '../models/VideoProject.js';
 import { ProjectType } from '../models/ProjectType.js';
+import { PromptTemplate } from '../models/PromptTemplate.js';
 import {
   slugifyVietnamese,
   getProjectsRootDir,
@@ -16,7 +18,11 @@ const router = Router();
 // GET /api/projects - List all projects
 router.get('/', async (_req: Request, res: Response) => {
   try {
-    const projects = await VideoProject.find().populate('projectTypeId').sort({ updatedAt: -1 });
+    const projects = await VideoProject.find()
+      .populate('projectTypeId')
+      .populate('labelIds')
+      .populate('scriptPromptTemplateId')
+      .sort({ updatedAt: -1 });
     res.json(projects);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -26,8 +32,21 @@ router.get('/', async (_req: Request, res: Response) => {
 // POST /api/projects - Create project manually
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const { title, customSlug, projectTypeId } = req.body;
+    const { title, customSlug, projectTypeId, labelIds, scriptPromptTemplateId } = req.body;
     if (!title) return res.status(400).json({ error: 'Title is required' });
+
+    let resolvedScriptTemplateId: string | null = null;
+    if (typeof scriptPromptTemplateId === 'string' && scriptPromptTemplateId.trim().length > 0) {
+      const trimmedId = scriptPromptTemplateId.trim();
+      if (!mongoose.Types.ObjectId.isValid(trimmedId)) {
+        return res.status(400).json({ error: 'Invalid scriptPromptTemplateId' });
+      }
+      const existingPrompt = await PromptTemplate.findById(trimmedId);
+      if (!existingPrompt) {
+        return res.status(404).json({ error: 'Script prompt template not found' });
+      }
+      resolvedScriptTemplateId = trimmedId;
+    }
 
     const rootDir = await getProjectsRootDir();
     const slug = customSlug ? slugifyVietnamese(customSlug) : slugifyVietnamese(title);
@@ -49,14 +68,23 @@ router.post('/', async (req: Request, res: Response) => {
       if (defaultType) resolvedTypeId = defaultType._id;
     }
 
+    const resolvedLabelIds = Array.isArray(labelIds)
+      ? Array.from(new Set(labelIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
+      : [];
+
     const project = await VideoProject.create({
       title,
       slug: finalSlug,
       folderPath,
       projectTypeId: resolvedTypeId,
+      labelIds: resolvedLabelIds,
+      scriptPromptTemplateId: resolvedScriptTemplateId,
     });
 
-    const populatedProject = await VideoProject.findById(project._id).populate('projectTypeId');
+    const populatedProject = await VideoProject.findById(project._id)
+      .populate('projectTypeId')
+      .populate('labelIds')
+      .populate('scriptPromptTemplateId');
     res.status(201).json(populatedProject || project);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -173,7 +201,66 @@ router.put('/:id/type', async (req: Request, res: Response) => {
 
     project.projectTypeId = projectTypeId;
     await project.save();
-    await project.populate('projectTypeId');
+    await project.populate(['projectTypeId', 'labelIds', 'scriptPromptTemplateId']);
+
+    res.json(project);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/projects/:id/labels - Update project labels (supports multiple labels)
+router.put('/:id/labels', async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const { labelIds } = req.body;
+    if (!Array.isArray(labelIds)) {
+      return res.status(400).json({ error: 'labelIds must be an array' });
+    }
+
+    const project = await VideoProject.findById(id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const uniqueLabelIds = Array.from(
+      new Set(labelIds.filter((lid): lid is string => typeof lid === 'string' && lid.trim().length > 0))
+    );
+    project.labelIds = uniqueLabelIds as any;
+    await project.save();
+    await project.populate(['projectTypeId', 'labelIds', 'scriptPromptTemplateId']);
+
+    res.json(project);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/projects/:id/script-template - Update or clear project's optional script prompt template (max 1 per project)
+router.put('/:id/script-template', async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const { scriptPromptTemplateId } = req.body;
+
+    const project = await VideoProject.findById(id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    if (scriptPromptTemplateId === null || scriptPromptTemplateId === undefined || scriptPromptTemplateId === '') {
+      project.scriptPromptTemplateId = null;
+    } else if (typeof scriptPromptTemplateId === 'string') {
+      const trimmedId = scriptPromptTemplateId.trim();
+      if (!mongoose.Types.ObjectId.isValid(trimmedId)) {
+        return res.status(400).json({ error: 'Invalid scriptPromptTemplateId' });
+      }
+      const existingPrompt = await PromptTemplate.findById(trimmedId);
+      if (!existingPrompt) {
+        return res.status(404).json({ error: 'Script prompt template not found' });
+      }
+      project.scriptPromptTemplateId = trimmedId as any;
+    } else {
+      return res.status(400).json({ error: 'scriptPromptTemplateId must be a string or null' });
+    }
+
+    await project.save();
+    await project.populate(['projectTypeId', 'labelIds', 'scriptPromptTemplateId']);
 
     res.json(project);
   } catch (err: any) {
