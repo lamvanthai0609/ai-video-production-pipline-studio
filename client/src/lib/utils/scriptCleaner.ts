@@ -46,6 +46,18 @@ export function isPromotionalText(text: string): boolean {
   return PROMOTIONAL_WATERMARK_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+const STANDALONE_NUMBER_REGEX = /^[(\[—–\-*\s]*\d{1,4}[.)\]—–\-*\s]*$/;
+const CHAPTER_HEADING_REGEX =
+  /^(?:chương|chuong|chapter|hồi|hoi|phần|phan|quyển|quyen)\s+\d+(?:\s*[:.\-–—].*)?$/i;
+
+export function isChapterHeadingOrNumber(text: string): boolean {
+  const trimmed = text?.trim();
+  if (!trimmed) return false;
+  if (STANDALONE_NUMBER_REGEX.test(trimmed)) return true;
+  if (trimmed.length <= 160 && CHAPTER_HEADING_REGEX.test(trimmed)) return true;
+  return false;
+}
+
 /**
  * Decensors words with dots/hyphens/underscores between single letters (e.g., "c.h.ặ.t" -> "chặt")
  * Does not affect standard sentence punctuation (e.g., "...vô lăng. Từ nhỏ...")
@@ -181,8 +193,10 @@ export function cleanHtmlToScriptText(rawInput: string): ScriptCleanResult {
     return decensored.replace(/[ \t]+/g, ' ').trim();
   });
 
-  // Filter out any empty paragraphs
-  const cleanList = processedParagraphs.filter(Boolean);
+  // Filter out any empty paragraphs, chapter headings, or standalone numbers
+  const cleanList = processedParagraphs.filter(
+    (para) => Boolean(para) && !isChapterHeadingOrNumber(para)
+  );
 
   return {
     text: cleanList.join('\n\n'),

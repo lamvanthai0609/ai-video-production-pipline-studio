@@ -407,5 +407,155 @@ export interface IWatermarkBatchResponse {
   results: IWatermarkBatchItemResult[];
 }
 
+export interface IStoryChapterItem {
+  index: number;
+  title: string;
+  url: string;
+}
+
+export interface IStoryInspectResult {
+  sourceName: string;
+  url: string;
+  title: string;
+  author?: string;
+  totalChapters: number;
+  chapters: IStoryChapterItem[];
+}
+
+export interface IFetchedChapterResult {
+  index: number;
+  title: string;
+  url: string;
+  content: string;
+  wordCount: number;
+  error?: string;
+}
+
+export interface IStoryFetchResult {
+  chapters: IFetchedChapterResult[];
+  combinedText: string;
+  totalWords: number;
+  failedCount: number;
+}
 
 
+
+
+// PDF Chapter TTS Exporter
+export interface IPdfTextCleanOptions {
+  removeStandalonePageNumbers?: boolean;
+  removeCustomPatterns?: string[];
+  mergeBrokenLines?: boolean;
+  collapseBlankLines?: boolean;
+  removeDecorativeLines?: boolean;
+  removeCommas?: boolean;
+  fixSplitConsonants?: boolean;
+}
+
+export interface IPdfChapterItem {
+  index: number;
+  title: string;
+  startPage: number;
+  endPage: number;
+  startLineIndex?: number;
+  endLineIndex?: number;
+  level: number;
+}
+
+export interface IPdfAnalyzeResult {
+  filePath: string;
+  fileName: string;
+  fileSizeBytes: number;
+  numPages: number;
+  metadata: {
+    title?: string;
+    author?: string;
+    subject?: string;
+  };
+  detectionMethod: 'outline' | 'regex';
+  hasOutline: boolean;
+  chapters: IPdfChapterItem[];
+  suggestedHeaderFooters: string[];
+  cached: boolean;
+}
+
+export interface IPdfChapterTextResult {
+  rawText: string;
+  cleanedText: string;
+  charCount: number;
+  wordCount: number;
+  pageCount: number;
+}
+
+export interface IPdfTtsConfig {
+  model: string;
+  speaker?: string;
+  language?: string;
+  pauseDuration?: number;
+  targetLufs?: number | null;
+  outputFormat: 'mp3' | 'wav';
+  chunkSizeWords?: number;
+  exportSrt?: boolean;
+}
+
+export interface IPdfChapterExportStatus {
+  chapterIndex: number;
+  title: string;
+  status: 'pending' | 'processing' | 'completed' | 'skipped' | 'failed' | 'cancelled';
+  outputFile?: string;
+  error?: string;
+  ttsProgress?: number;
+}
+
+export interface IPdfBatchExportJob {
+  jobId: string;
+  filePath: string;
+  outputDir: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  totalChapters: number;
+  completedChapters: number;
+  currentChapterIndex: number | null;
+  currentChapterTitle: string | null;
+  mergedOutputFile?: string;
+  error?: string;
+  chapters: IPdfChapterExportStatus[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IPdfMergedAudioItem {
+  id: string;
+  name: string;
+  filePath: string;
+  chapterIndices: number[];
+  outputFormat: 'mp3' | 'wav';
+  createdAt: string;
+  exists?: boolean;
+}
+
+export interface IPdfProjectTtsConfig {
+  model: string;
+  speaker: string;
+  pauseDuration: number;
+  enableLoudness: boolean;
+  targetLufs: number;
+  outputFormat: 'mp3' | 'wav';
+  exportSrt: boolean;
+}
+
+export interface IPdfProject {
+  _id: string;
+  title: string;
+  slug: string;
+  pdfPath: string;
+  folderPath: string;
+  detectionMode: 'auto' | 'outline' | 'regex';
+  customRegex: string;
+  cleanOptions: IPdfTextCleanOptions;
+  ttsConfig: IPdfProjectTtsConfig;
+  editedTexts: Record<string, string>;
+  mergedAudios: IPdfMergedAudioItem[];
+  exportedCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}

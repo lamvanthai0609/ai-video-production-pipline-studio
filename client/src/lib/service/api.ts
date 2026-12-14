@@ -28,6 +28,18 @@ import {
   IWatermarkDetectBatchResponse,
   IWatermarkBatchRequest,
   IWatermarkBatchResponse,
+  IStoryChapterItem,
+  IStoryInspectResult,
+  IStoryFetchResult,
+  IPdfTextCleanOptions,
+  IPdfChapterItem,
+  IPdfAnalyzeResult,
+  IPdfChapterTextResult,
+  IPdfTtsConfig,
+  IPdfBatchExportJob,
+  IPdfMergedAudioItem,
+  IPdfProjectTtsConfig,
+  IPdfProject,
 } from '../interface/index.js';
 
 export type {
@@ -443,3 +455,116 @@ export const getGenerateScenesStreamUrl = (projectId: string) =>
 
 export const getGenerateImagePromptsStreamUrl = (projectId: string) =>
   `${API_BASE_URL}/pipeline/${projectId}/generate-image-prompts-stream`;
+
+// Story Scraper
+export const inspectStoryUrl = (url: string) =>
+  api.post<IStoryInspectResult>('/story/inspect', { url });
+
+export const getFetchStoryChaptersStreamUrl = () =>
+  `${API_BASE_URL}/story/fetch-chapters?stream=true`;
+
+export type { IStoryChapterItem, IStoryInspectResult, IStoryFetchResult };
+
+// PDF Chapter TTS Exporter
+export const browsePdfFile = () =>
+  api.post<{ filePath: string | null }>('/pdf-tts/browse-file');
+
+export const browsePdfOutputFolder = () =>
+  api.post<{ folderPath: string | null }>('/pdf-tts/browse-folder');
+
+export const analyzePdfFile = (payload: {
+  filePath: string;
+  detectionMode?: 'auto' | 'outline' | 'regex';
+  customRegex?: string;
+  forceRefresh?: boolean;
+}) => api.post<IPdfAnalyzeResult>('/pdf-tts/analyze', payload);
+
+export const getPdfChapterText = (payload: {
+  filePath: string;
+  startPage: number;
+  endPage: number;
+  startLineIndex?: number;
+  endLineIndex?: number;
+  cleanOptions?: IPdfTextCleanOptions;
+}) => api.post<IPdfChapterTextResult>('/pdf-tts/chapter-text', payload);
+
+export const checkPdfExportedChapters = (payload: {
+  outputDir: string;
+  chapters: Array<Pick<IPdfChapterItem, 'index' | 'title'>>;
+  outputFormat: 'mp3' | 'wav';
+}) => api.post<{ exportedMap: Record<number, string> }>('/pdf-tts/check-exported', payload);
+
+export const startPdfBatchExport = (payload: {
+  filePath: string;
+  chapters: IPdfChapterItem[];
+  outputDir: string;
+  cleanOptions: IPdfTextCleanOptions;
+  ttsConfig: IPdfTtsConfig;
+  skipExisting?: boolean;
+  mergeIntoSingleFile?: boolean;
+  mergedFileName?: string;
+  editedTexts?: Record<number, string>;
+}) => api.post<IPdfBatchExportJob>('/pdf-tts/export', payload);
+
+export const getPdfBatchExportStatus = (jobId: string) =>
+  api.get<IPdfBatchExportJob>(`/pdf-tts/export/${jobId}`);
+
+export const cancelPdfBatchExport = (jobId: string) =>
+  api.post<{ success: boolean }>(`/pdf-tts/export/${jobId}/cancel`);
+
+export type {
+  IPdfTextCleanOptions,
+  IPdfChapterItem,
+  IPdfAnalyzeResult,
+  IPdfChapterTextResult,
+  IPdfTtsConfig,
+  IPdfBatchExportJob,
+  IPdfMergedAudioItem,
+  IPdfProjectTtsConfig,
+  IPdfProject,
+};
+
+// PDF Projects (Persistent Project Management)
+export const getPdfProjects = () => api.get<IPdfProject[]>('/pdf-projects');
+
+export const createPdfProject = (payload: {
+  title: string;
+  pdfPath: string;
+  customFolderPath?: string;
+}) => api.post<IPdfProject>('/pdf-projects', payload);
+
+export const getPdfProjectById = (id: string) =>
+  api.get<IPdfProject>(`/pdf-projects/${id}`);
+
+export const updatePdfProject = (
+  id: string,
+  payload: Partial<{
+    title: string;
+    pdfPath: string;
+    detectionMode: 'auto' | 'outline' | 'regex';
+    customRegex: string;
+    cleanOptions: IPdfTextCleanOptions;
+    ttsConfig: IPdfProjectTtsConfig;
+    editedTextUpdates: Record<string, string | null>;
+  }>
+) => api.patch<IPdfProject>(`/pdf-projects/${id}`, payload);
+
+export const deletePdfProject = (id: string, deleteFiles = false) =>
+  api.delete<{ success: boolean }>(`/pdf-projects/${id}?deleteFiles=${deleteFiles}`);
+
+export const mergePdfProjectChapters = (
+  id: string,
+  payload: {
+    chapters: Array<Pick<IPdfChapterItem, 'index' | 'title'>>;
+    outputName: string;
+    outputFormat: 'mp3' | 'wav';
+  }
+) => api.post<IPdfMergedAudioItem>(`/pdf-projects/${id}/merge`, payload);
+
+export const createVideoProjectFromPdfMerged = (
+  id: string,
+  payload: { mergedAudioId: string; videoTitle?: string }
+) => api.post<IVideoProject>(`/pdf-projects/${id}/create-video-project`, payload);
+
+export const getPdfProjectStreamAudioUrl = (id: string, filePath: string) =>
+  `${API_BASE_URL}/pdf-projects/${id}/stream-audio?filePath=${encodeURIComponent(filePath)}`;

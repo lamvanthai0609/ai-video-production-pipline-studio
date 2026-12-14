@@ -59,8 +59,10 @@ interface TimelineClip {
   fileName: string;
   filePath: string;
   previewUrl: string;
+  mediaType?: 'image' | 'video';
   duration: number; // in seconds
   startSeconds?: number;
+  sourceOffsetSeconds?: number;
   trackId?: string; // e.g. 'video_1', 'video_2'
   fitMode?: 'cover' | 'contain';
   transition?: 'none' | 'fade' | 'zoom';
@@ -101,6 +103,46 @@ interface ImportedMediaItem {
 interface SelectedItem {
   type: 'video' | 'audio' | 'subtitle';
   id: string;
+}
+
+// Draw an Image or Video element onto canvas with 'cover' or 'contain' fit mode
+function drawMediaElementFit(
+  ctx: CanvasRenderingContext2D,
+  media: HTMLImageElement | HTMLVideoElement,
+  mediaWidth: number,
+  mediaHeight: number,
+  canvasWidth: number,
+  canvasHeight: number,
+  fitMode: 'cover' | 'contain' = 'cover'
+) {
+  if (!mediaWidth || !mediaHeight) return;
+  const mediaAspect = mediaWidth / mediaHeight;
+  const canvasAspect = canvasWidth / canvasHeight;
+
+  let renderWidth = canvasWidth;
+  let renderHeight = canvasHeight;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  if (fitMode === 'contain') {
+    if (mediaAspect > canvasAspect) {
+      renderHeight = canvasWidth / mediaAspect;
+      offsetY = (canvasHeight - renderHeight) / 2;
+    } else {
+      renderWidth = canvasHeight * mediaAspect;
+      offsetX = (canvasWidth - renderWidth) / 2;
+    }
+  } else {
+    if (mediaAspect > canvasAspect) {
+      renderWidth = canvasHeight * mediaAspect;
+      offsetX = (canvasWidth - renderWidth) / 2;
+    } else {
+      renderHeight = canvasWidth / mediaAspect;
+      offsetY = (canvasHeight - renderHeight) / 2;
+    }
+  }
+
+  ctx.drawImage(media, offsetX, offsetY, renderWidth, renderHeight);
 }
 
 // Helper to wrap text into multiple lines on canvas based on maxWidth
@@ -272,6 +314,7 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
   const logsEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const videoCacheRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const secondaryAudioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
   const [renderTrigger, setRenderTrigger] = useState(0);
 
@@ -523,10 +566,22 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
     });
   };
 
-  // Preload timeline clips & imported media images to RAM cache for instant 60fps playback
+  // Preload timeline clips & imported media (images + videos) to RAM cache
   useEffect(() => {
     timelineClips.forEach((clip) => {
-      if (clip.previewUrl && !imageCacheRef.current.has(clip.previewUrl)) {
+      if (!clip.previewUrl) return;
+      if (clip.mediaType === 'video') {
+        if (!videoCacheRef.current.has(clip.previewUrl)) {
+          const video = document.createElement('video');
+          video.src = clip.previewUrl;
+          video.preload = 'metadata';
+          video.playsInline = true;
+          video.muted = true;
+          video.onloadeddata = () => setRenderTrigger((v) => v + 1);
+          video.onseeked = () => setRenderTrigger((v) => v + 1);
+          videoCacheRef.current.set(clip.previewUrl, video);
+        }
+      } else if (!imageCacheRef.current.has(clip.previewUrl)) {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.src = clip.previewUrl;
@@ -538,15 +593,76 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
 
   useEffect(() => {
     importedMedia.forEach((item) => {
-      if (item.type === 'image' && item.url && !imageCacheRef.current.has(item.url)) {
+      if (!item.url) return;
+      if (item.type === 'image' && !imageCacheRef.current.has(item.url)) {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.src = item.url;
         img.onload = () => setRenderTrigger((v) => v + 1);
         imageCacheRef.current.set(item.url, img);
+      } else if (item.type === 'video' && !videoCacheRef.current.has(item.url)) {
+        const video = document.createElement('video');
+        video.src = item.url;
+        video.preload = 'metadata';
+        video.playsInline = true;
+        video.muted = true;
+        video.onloadeddata = () => setRenderTrigger((v) => v + 1);
+        video.onseeked = () => setRenderTrigger((v) => v + 1);
+        videoCacheRef.current.set(item.url, video);
       }
     });
   }, [importedMedia]);
+
+  // Sync HTMLVideoElement playback & seeking with currentTime / isPlaying
+  useEffect(() => {
+    const activeVideoUrls = new Map<string, { clip: (typeof mappedTimelineClips)[number]; trackHidden: boolean }>();
+
+    tracks
+      .filter((t) => t.type === 'video')
+      .forEach((vTrack) => {
+        const trackHidden = hiddenTracks.has(vTrack.id);
+        const activeClip = mappedTimelineClips.find(
+          (c) =>
+            (c.trackId || 'video_1') === vTrack.id &&
+            c.mediaType === 'video' &&
+            currentTime >= c.startSeconds &&
+            currentTime < c.endSeconds
+        );
+        if (activeClip && activeClip.previewUrl) {
+          activeVideoUrls.set(activeClip.previewUrl, { clip: activeClip, trackHidden });
+        }
+      });
+
+    videoCacheRef.current.forEach((videoEl, url) => {
+      const activeEntry = activeVideoUrls.get(url);
+      if (!activeEntry || activeEntry.trackHidden) {
+        if (!videoEl.paused) videoEl.pause();
+        return;
+      }
+
+      const { clip } = activeEntry;
+      const offset = clip.sourceOffsetSeconds || 0;
+      const targetTime = Math.max(0, offset + (currentTime - (clip.startSeconds || 0)));
+
+      if (isPlaying) {
+        videoEl.muted = masterMuted;
+        if (!masterMuted) {
+          videoEl.volume = Math.max(0, Math.min(1, masterVolume));
+        }
+        if (Math.abs(videoEl.currentTime - targetTime) > 0.35) {
+          videoEl.currentTime = targetTime;
+        }
+        if (videoEl.paused) {
+          videoEl.play().catch(() => {});
+        }
+      } else {
+        if (!videoEl.paused) videoEl.pause();
+        if (Math.abs(videoEl.currentTime - targetTime) > 0.08 && videoEl.readyState >= 1) {
+          videoEl.currentTime = targetTime;
+        }
+      }
+    });
+  }, [mappedTimelineClips, tracks, hiddenTracks, currentTime, isPlaying, masterMuted, masterVolume]);
 
   // Canvas drawing loop based on Layer Stacking Order & Visibility
   useEffect(() => {
@@ -578,45 +694,53 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
       );
 
       if (activeClip && activeClip.previewUrl) {
-        let cachedImg = imageCacheRef.current.get(activeClip.previewUrl);
-        if (!cachedImg) {
-          cachedImg = new Image();
-          cachedImg.crossOrigin = 'anonymous';
-          cachedImg.src = activeClip.previewUrl;
-          cachedImg.onload = () => setRenderTrigger((v) => v + 1);
-          imageCacheRef.current.set(activeClip.previewUrl, cachedImg);
-        }
-
-        if (cachedImg.complete && cachedImg.naturalWidth > 0) {
-          hasDrawnAnyVideo = true;
-          const imgAspect = cachedImg.naturalWidth / cachedImg.naturalHeight;
-          const canvasAspect = width / height;
-
-          let renderWidth = width;
-          let renderHeight = height;
-          let offsetX = 0;
-          let offsetY = 0;
-
-          if (activeClip.fitMode === 'contain') {
-            if (imgAspect > canvasAspect) {
-              renderHeight = width / imgAspect;
-              offsetY = (height - renderHeight) / 2;
-            } else {
-              renderWidth = height * imgAspect;
-              offsetX = (width - renderWidth) / 2;
-            }
-          } else {
-            // Cover
-            if (imgAspect > canvasAspect) {
-              renderWidth = height * imgAspect;
-              offsetX = (width - renderWidth) / 2;
-            } else {
-              renderHeight = width / imgAspect;
-              offsetY = (height - renderHeight) / 2;
-            }
+        if (activeClip.mediaType === 'video') {
+          let cachedVideo = videoCacheRef.current.get(activeClip.previewUrl);
+          if (!cachedVideo) {
+            cachedVideo = document.createElement('video');
+            cachedVideo.src = activeClip.previewUrl;
+            cachedVideo.preload = 'metadata';
+            cachedVideo.playsInline = true;
+            cachedVideo.muted = true;
+            cachedVideo.onloadeddata = () => setRenderTrigger((v) => v + 1);
+            cachedVideo.onseeked = () => setRenderTrigger((v) => v + 1);
+            videoCacheRef.current.set(activeClip.previewUrl, cachedVideo);
           }
 
-          ctx.drawImage(cachedImg, offsetX, offsetY, renderWidth, renderHeight);
+          if (cachedVideo.readyState >= 2 && cachedVideo.videoWidth > 0) {
+            hasDrawnAnyVideo = true;
+            drawMediaElementFit(
+              ctx,
+              cachedVideo,
+              cachedVideo.videoWidth,
+              cachedVideo.videoHeight,
+              width,
+              height,
+              activeClip.fitMode
+            );
+          }
+        } else {
+          let cachedImg = imageCacheRef.current.get(activeClip.previewUrl);
+          if (!cachedImg) {
+            cachedImg = new Image();
+            cachedImg.crossOrigin = 'anonymous';
+            cachedImg.src = activeClip.previewUrl;
+            cachedImg.onload = () => setRenderTrigger((v) => v + 1);
+            imageCacheRef.current.set(activeClip.previewUrl, cachedImg);
+          }
+
+          if (cachedImg.complete && cachedImg.naturalWidth > 0) {
+            hasDrawnAnyVideo = true;
+            drawMediaElementFit(
+              ctx,
+              cachedImg,
+              cachedImg.naturalWidth,
+              cachedImg.naturalHeight,
+              width,
+              height,
+              activeClip.fitMode
+            );
+          }
         }
       }
     }
@@ -739,11 +863,13 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
     audioTrack,
   ]);
 
-  // Cleanup secondary audios on unmount
+  // Cleanup secondary audios & video elements on unmount
   useEffect(() => {
     return () => {
       secondaryAudioRefs.current.forEach((el) => el.pause());
       secondaryAudioRefs.current.clear();
+      videoCacheRef.current.forEach((el) => el.pause());
+      videoCacheRef.current.clear();
     };
   }, []);
 
@@ -911,6 +1037,8 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
       const clip2: TimelineClip = {
         ...clip,
         id: `clip_split_${Date.now()}`,
+        startSeconds: clip.startSeconds + clip1Duration,
+        sourceOffsetSeconds: (clip.sourceOffsetSeconds || 0) + clip1Duration,
         duration: clip2Duration,
       };
 
@@ -1095,51 +1223,76 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
     setDraggedClipIndex(targetIdx);
   };
 
-  // Import files from computer into Media Pool
+  // Import files from computer into Media Pool (reading actual video/audio metadata duration)
   const handleImportFiles = (files: FileList | File[]) => {
     const newItems: ImportedMediaItem[] = [];
     Array.from(files).forEach((file, i) => {
       const objectUrl = URL.createObjectURL(file);
+      const lowerName = file.name.toLowerCase();
       let type: 'image' | 'video' | 'audio' = 'image';
       let duration = 4;
 
-      if (file.type.startsWith('audio/')) {
+      if (file.type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(lowerName)) {
         type = 'audio';
         duration = 10;
-      } else if (file.type.startsWith('video/')) {
+      } else if (file.type.startsWith('video/') || /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(lowerName)) {
         type = 'video';
         duration = 5;
       }
 
+      const itemId = `imp_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`;
       newItems.push({
-        id: `imp_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
+        id: itemId,
         name: file.name,
         type,
         url: objectUrl,
         duration,
         size: file.size,
       });
+
+      if (type === 'video' || type === 'audio') {
+        const probeEl = document.createElement(type);
+        probeEl.preload = 'metadata';
+        probeEl.src = objectUrl;
+        probeEl.onloadedmetadata = () => {
+          const actualDur = Number.isFinite(probeEl.duration) && probeEl.duration > 0
+            ? Math.round(probeEl.duration * 10) / 10
+            : duration;
+          setImportedMedia((prev) =>
+            prev.map((m) => (m.id === itemId ? { ...m, duration: actualDur } : m))
+          );
+        };
+      }
     });
 
     setImportedMedia((prev) => [...prev, ...newItems]);
   };
 
-  // Add an item from Media Bin directly to timeline
-  const handleAddMediaToTimeline = (item: {
-    name: string;
-    url: string;
-    type: 'image' | 'video' | 'audio';
-    duration?: number;
-    filePath?: string;
-  }) => {
+  // Shared helper to place an imported/scene media item onto a specific timeline track
+  const addMediaItemToTimeline = (
+    item: {
+      name: string;
+      url: string;
+      type: 'image' | 'video' | 'audio';
+      duration?: number;
+      filePath?: string;
+    },
+    startSeconds: number,
+    explicitTrackId?: string
+  ) => {
     if (item.type === 'audio') {
-      const targetTrackId = tracks.some((t) => t.id === 'audio_2') ? 'audio_2' : 'audio_1';
+      const targetTrackId =
+        explicitTrackId && explicitTrackId.startsWith('audio')
+          ? explicitTrackId
+          : tracks.some((t) => t.id === 'audio_2')
+          ? 'audio_2'
+          : 'audio_1';
       const newAudioSeg: AudioClipSegment = {
         id: `audio_imp_${Date.now()}`,
         fileName: item.name,
         filePath: item.filePath || '',
         streamUrl: item.url,
-        startSeconds: currentTime,
+        startSeconds,
         duration: item.duration || 10,
         sourceOffsetSeconds: 0,
         volume: 1,
@@ -1152,15 +1305,22 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
       setAudioClips((prev) => [...prev, newAudioSeg]);
       setSelectedItem({ type: 'audio', id: newAudioSeg.id });
     } else {
-      const targetTrackId = timelineClips.length > 0 && tracks.some((t) => t.id === 'video_2') ? 'video_2' : 'video_1';
+      const targetTrackId =
+        explicitTrackId && explicitTrackId.startsWith('video')
+          ? explicitTrackId
+          : timelineClips.length > 0 && tracks.some((t) => t.id === 'video_2')
+          ? 'video_2'
+          : 'video_1';
       const newClip: TimelineClip = {
         id: `clip_imp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         originalName: item.name,
         fileName: item.name,
         filePath: item.filePath || '',
         previewUrl: item.url,
+        mediaType: item.type === 'video' ? 'video' : 'image',
         duration: item.duration || 4,
-        startSeconds: currentTime,
+        startSeconds,
+        sourceOffsetSeconds: 0,
         trackId: targetTrackId,
         fitMode: 'cover',
         transition: 'none',
@@ -1168,6 +1328,17 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
       setTimelineClips((prev) => [...prev, newClip]);
       setSelectedItem({ type: 'video', id: newClip.id });
     }
+  };
+
+  // Add an item from Media Bin directly to timeline
+  const handleAddMediaToTimeline = (item: {
+    name: string;
+    url: string;
+    type: 'image' | 'video' | 'audio';
+    duration?: number;
+    filePath?: string;
+  }) => {
+    addMediaItemToTimeline(item, currentTime);
   };
 
   // Handle Drag & Drop from Media Bin onto a specific track
@@ -1190,40 +1361,11 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
       const dropX = e.clientX - rect.left + timelineEl.scrollLeft;
       const dropTime = Math.max(0, Math.round((dropX / zoom) * 10) / 10);
 
-      if (item.type === 'audio' || targetTrackType === 'audio') {
-        const newAudioSeg: AudioClipSegment = {
-          id: `audio_imp_${Date.now()}`,
-          fileName: item.name,
-          filePath: item.filePath || '',
-          streamUrl: item.url,
-          startSeconds: dropTime,
-          duration: item.duration || 10,
-          sourceOffsetSeconds: 0,
-          volume: 1,
-          speed: 1,
-          fadeIn: 0,
-          fadeOut: 0,
-          isMuted: false,
-          trackId: targetTrackId.startsWith('audio') ? targetTrackId : 'audio_1',
-        };
-        setAudioClips((prev) => [...prev, newAudioSeg]);
-        setSelectedItem({ type: 'audio', id: newAudioSeg.id });
-      } else {
-        const newClip: TimelineClip = {
-          id: `clip_imp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          originalName: item.name,
-          fileName: item.name,
-          filePath: item.filePath || '',
-          previewUrl: item.url,
-          duration: item.duration || 4,
-          startSeconds: dropTime,
-          trackId: targetTrackId.startsWith('video') ? targetTrackId : 'video_1',
-          fitMode: 'cover',
-          transition: 'none',
-        };
-        setTimelineClips((prev) => [...prev, newClip]);
-        setSelectedItem({ type: 'video', id: newClip.id });
-      }
+      const normalizedItem =
+        targetTrackType === 'audio' && item.type !== 'audio'
+          ? { ...item, type: 'audio' as const }
+          : item;
+      addMediaItemToTimeline(normalizedItem, dropTime, targetTrackId);
     } catch (err) {
       console.warn('Track drop error:', err);
     }
@@ -1244,42 +1386,7 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
       const dropX = e.clientX - rect.left + timelineEl.scrollLeft;
       const dropTime = Math.max(0, Math.round((dropX / zoom) * 10) / 10);
 
-      if (item.type === 'audio') {
-        const targetTrackId = tracks.some((t) => t.id === 'audio_2') ? 'audio_2' : 'audio_1';
-        const newAudioSeg: AudioClipSegment = {
-          id: `audio_imp_${Date.now()}`,
-          fileName: item.name,
-          filePath: item.filePath || '',
-          streamUrl: item.url,
-          startSeconds: dropTime,
-          duration: item.duration || 10,
-          sourceOffsetSeconds: 0,
-          volume: 1,
-          speed: 1,
-          fadeIn: 0,
-          fadeOut: 0,
-          isMuted: false,
-          trackId: targetTrackId,
-        };
-        setAudioClips((prev) => [...prev, newAudioSeg]);
-        setSelectedItem({ type: 'audio', id: newAudioSeg.id });
-      } else {
-        const targetTrackId = timelineClips.length > 0 && tracks.some((t) => t.id === 'video_2') ? 'video_2' : 'video_1';
-        const newClip: TimelineClip = {
-          id: `clip_imp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          originalName: item.name,
-          fileName: item.name,
-          filePath: item.filePath || '',
-          previewUrl: item.url,
-          duration: item.duration || 4,
-          startSeconds: dropTime,
-          trackId: targetTrackId,
-          fitMode: 'cover',
-          transition: 'none',
-        };
-        setTimelineClips((prev) => [...prev, newClip]);
-        setSelectedItem({ type: 'video', id: newClip.id });
-      }
+      addMediaItemToTimeline(item, dropTime);
     } catch (err) {
       console.warn('Drop timeline error:', err);
     }
@@ -1691,7 +1798,12 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
                               ) : item.type === 'audio' ? (
                                 <Music className="w-6 h-6 text-emerald-400" />
                               ) : (
-                                <Film className="w-6 h-6 text-sky-400" />
+                                <video
+                                  src={item.url}
+                                  muted
+                                  preload="metadata"
+                                  className="w-full h-full object-cover"
+                                />
                               )}
 
                               {/* Hover Quick Add Button */}
@@ -1714,7 +1826,7 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
                               </button>
 
                               <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono text-emerald-300">
-                                {item.duration}s
+                                {item.duration >= 60 ? formatSecondsToMMSS(item.duration) : `${item.duration}s`}
                               </span>
                             </div>
                             <div className="p-1.5 text-[10px] font-medium text-slate-300 truncate">{item.name}</div>
@@ -2282,7 +2394,16 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
               <div className="space-y-4">
                 <div className="rounded-xl overflow-hidden border border-[#2b2d38] bg-[#1a1b22]">
                   <div className="aspect-video w-full bg-black">
-                    <img src={selectedVideoClip.previewUrl} alt={selectedVideoClip.fileName} className="w-full h-full object-cover" />
+                    {selectedVideoClip.mediaType === 'video' ? (
+                      <video
+                        src={selectedVideoClip.previewUrl}
+                        muted
+                        preload="metadata"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <img src={selectedVideoClip.previewUrl} alt={selectedVideoClip.fileName} className="w-full h-full object-cover" />
+                    )}
                   </div>
                   <div className="p-2.5">
                     <h4 className="text-xs font-semibold text-white truncate">{selectedVideoClip.fileName}</h4>
@@ -2901,17 +3022,28 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
 
                                 {/* Thumbnail & Title */}
                                 <div className="w-full h-full relative overflow-hidden flex items-center pointer-events-none">
-                                  <img
-                                    src={clip.previewUrl}
-                                    alt={clip.fileName}
-                                    className="w-full h-full object-cover opacity-70 pointer-events-none"
-                                  />
+                                  {clip.mediaType === 'video' ? (
+                                    <video
+                                      src={clip.previewUrl}
+                                      muted
+                                      preload="metadata"
+                                      className="w-full h-full object-cover opacity-70 pointer-events-none"
+                                    />
+                                  ) : (
+                                    <img
+                                      src={clip.previewUrl}
+                                      alt={clip.fileName}
+                                      className="w-full h-full object-cover opacity-70 pointer-events-none"
+                                    />
+                                  )}
                                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
                                   <div className="absolute bottom-1 left-2 right-2 flex items-center justify-between text-[10px] font-mono text-white pointer-events-none">
                                     <span className="truncate">
                                       #{idx + 1} {clip.fileName}
                                     </span>
-                                    <span className="text-sky-300 font-bold ml-1">{clip.duration}s</span>
+                                    <span className="text-sky-300 font-bold ml-1">
+                                      {clip.duration >= 60 ? formatSecondsToMMSS(clip.duration) : `${clip.duration}s`}
+                                    </span>
                                   </div>
                                 </div>
 

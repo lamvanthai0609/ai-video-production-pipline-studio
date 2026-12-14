@@ -14,6 +14,7 @@ import {
   Volume2,
   LayoutDashboard,
   Eraser,
+  BookOpen,
   X,
 } from 'lucide-react';
 import { ISystemStatus } from '../../lib/interface/index.js';
@@ -89,6 +90,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       subtitle: 'Tiến độ sản xuất & render',
       icon: Layers,
       isActive: pathname.startsWith('/project'),
+    },
+    {
+      id: 'pdf-projects',
+      path: '/pdf-projects',
+      label: 'Dự Án PDF',
+      subtitle: 'Truyện PDF → Audio từng chương',
+      icon: BookOpen,
+      isActive: pathname.startsWith('/pdf-projects'),
     },
     {
       id: 'prompts',

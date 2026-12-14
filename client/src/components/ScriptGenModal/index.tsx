@@ -14,8 +14,10 @@ import {
   Check,
   Edit3,
   Wand2,
+  Globe,
 } from 'lucide-react';
 import { cleanHtmlToScriptText } from '../../lib/utils/scriptCleaner.js';
+import { StoryImportPanel } from './StoryImportPanel.js';
 import {
   usePromptsQuery,
   useStartChatMutation,
@@ -57,6 +59,7 @@ export const ScriptGenModal: React.FC<ScriptGenModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [cleanNotice, setCleanNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showStoryImport, setShowStoryImport] = useState(false);
 
   const handleCleanHtml = () => {
     if (!editableScript.trim()) {
@@ -208,6 +211,47 @@ export const ScriptGenModal: React.FC<ScriptGenModalProps> = ({
     navigator.clipboard.writeText(editableScript);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleApplyStoryToScript = (content: string, storyTitle: string) => {
+    setEditableScript(content);
+    setIsEditingManually(true);
+    setShowStoryImport(false);
+    setCleanNotice(`Đã nhập truyện "${storyTitle}" vào script.txt!`);
+    setTimeout(() => setCleanNotice(null), 4000);
+  };
+
+  const handleSendStoryToGemini = async (content: string, storyTitle: string) => {
+    setShowStoryImport(false);
+    setErrorMsg(null);
+    const storyPrompt = `Dưới đây là nội dung truyện "${storyTitle}". Hãy dựa vào nội dung này và mẫu kịch bản đã chọn để biên soạn lại thành kịch bản thuyết minh hoàn chỉnh:\n\n${content}`;
+
+    try {
+      let sessionId = activeSessionId;
+      if (!sessionId) {
+        const session = await startChatMutation.mutateAsync({
+          topicTitle: storyTitle || projectTitle,
+          promptTemplateId: selectedTemplateId || undefined,
+          modelUsed: modelName,
+          customPrompt: customPrompt.trim() || undefined,
+          projectId,
+        });
+        sessionId = session._id;
+        setActiveSessionId(sessionId);
+      }
+
+      const updated = await sendMessageMutation.mutateAsync({
+        sessionId,
+        message: storyPrompt,
+      });
+      setIsEditingManually(false);
+      const lastModelMsg = [...updated.messages].reverse().find((m) => m.role === 'model');
+      if (lastModelMsg) {
+        setEditableScript(lastModelMsg.content);
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.error || 'Lỗi khi gửi truyện cho Gemini AI');
+    }
   };
 
   const wordCount = editableScript.trim() ? editableScript.trim().split(/\s+/).length : 0;
@@ -437,6 +481,20 @@ export const ScriptGenModal: React.FC<ScriptGenModalProps> = ({
 
                 <button
                   type="button"
+                  onClick={() => setShowStoryImport((prev) => !prev)}
+                  title="Tải nội dung truyện từ link web (truyenfull.live...)"
+                  className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border transition-colors font-medium shadow-sm ${
+                    showStoryImport
+                      ? 'text-white bg-sky-600 border-sky-500'
+                      : 'text-sky-300 hover:text-white bg-sky-600/20 hover:bg-sky-600/30 border-sky-500/30'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Lấy từ Link</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleCleanHtml}
                   title="Chuyển mã HTML sang Text, chỉ giữ thẻ p, loại bỏ thẻ a/strong và phục hồi từ kiểm duyệt (c.h.ặ.t -> chặt)"
                   className="flex items-center gap-1.5 px-2.5 py-1 text-xs text-indigo-300 hover:text-white bg-indigo-600/20 hover:bg-indigo-600/30 rounded-lg border border-indigo-500/30 transition-colors font-medium shadow-sm"
@@ -458,6 +516,13 @@ export const ScriptGenModal: React.FC<ScriptGenModalProps> = ({
             </div>
 
             {/* Textarea for direct editing */}
+            {showStoryImport && (
+              <StoryImportPanel
+                onApplyToScript={handleApplyStoryToScript}
+                onSendToGemini={handleSendStoryToGemini}
+                onClose={() => setShowStoryImport(false)}
+              />
+            )}
             <div className="flex-1 p-4 overflow-hidden flex flex-col">
               <textarea
                 value={editableScript}

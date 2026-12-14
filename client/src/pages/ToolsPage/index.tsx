@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { TabVideoTools } from '../../components/TabVideoTools/index.js';
 import { TabWatermarkRemover } from '../../components/TabWatermarkRemover/index.js';
+import { TabPdfTts } from '../../components/TabPdfTts/index.js';
 import { AudioWaveformPlayer } from '../../components/AudioWaveformPlayer/index.js';
 import { TtsLoudnessControl } from '../../components/TtsLoudnessControl/index.js';
 import { CapCutEditorModal } from '../../components/CapCutEditorModal/index.js';
@@ -635,6 +636,21 @@ export const ToolsPage: React.FC = () => {
               Mới
             </span>
           </button>
+
+          <button
+            onClick={() => navigate('/tool/pdf-tts')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 ${
+              activeTool === 'pdf-tts'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                : 'text-slate-400 hover:text-white hover:bg-studio-800'
+            }`}
+          >
+            <FileText className="w-4 h-4" />
+            <span>PDF Truyện → TTS</span>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
+              Mới
+            </span>
+          </button>
         </div>
       </div>
 
@@ -644,6 +660,7 @@ export const ToolsPage: React.FC = () => {
         {activeTool === 'tts' && <QuickTTSStudio />}
         {activeTool === 'video-cut' && <CapCutStudioToolView />}
         {activeTool === 'remove-watermark' && <TabWatermarkRemover />}
+        {activeTool === 'pdf-tts' && <TabPdfTts />}
       </div>
     </div>
   );
