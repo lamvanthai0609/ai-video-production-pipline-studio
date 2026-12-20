@@ -262,3 +262,9 @@ html:not(.dark) .text-purple-400 {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(99, 102, 241, 0.7);
 }
+
+/* Optional: disable backdrop-blur across overlays & headers to prevent GPU/RDP flicker */
+html.no-modal-blur [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}

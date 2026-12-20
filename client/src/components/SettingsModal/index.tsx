@@ -43,6 +43,11 @@ import {
 } from '../../lib/hook/queries/index.js';
 import { openFlowAuthWindow } from '../../lib/service/api.js';
 import { useTheme } from '../../lib/hook/useTheme.js';
+import { useAtom } from 'jotai';
+import {
+  modalBackdropBlurEnabledAtom,
+  particlesEnabledAtom,
+} from '../../atoms/index.js';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -59,6 +64,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   // 1. useState
   const { isDark, setTheme } = useTheme();
+  const [modalBackdropBlurEnabled, setModalBackdropBlurEnabled] = useAtom(
+    modalBackdropBlurEnabledAtom
+  );
+  const [particlesEnabled, setParticlesEnabled] = useAtom(particlesEnabledAtom);
   const [projectsRootDir, setProjectsRootDir] = useState('');
   const [geminiModel, setGeminiModel] = useState('gemini-3.5-flash');
   const [geminiApiKey, setGeminiApiKey] = useState('');
@@ -366,6 +375,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>Giao diện Sáng (Light)</span>
                   </button>
                 </div>
+              </div>
+
+              {/* UI Effects Toggles (Backdrop Blur & Background Particles) */}
+              <div className="space-y-2">
+                {[
+                  {
+                    label: 'Làm mờ nền Modal (Backdrop Blur)',
+                    description:
+                      'Tắt tùy chọn này để tránh nháy màn hình khi mở hộp thoại trên một số GPU/trình duyệt.',
+                    enabled: modalBackdropBlurEnabled,
+                    onToggle: () => setModalBackdropBlurEnabled((prev) => !prev),
+                  },
+                  {
+                    label: 'Hiệu ứng hạt nền (Particles)',
+                    description:
+                      'Tắt khi dùng Remote Desktop hoặc máy yếu để tránh nháy màn hình và giảm tải GPU.',
+                    enabled: particlesEnabled,
+                    onToggle: () => setParticlesEnabled((prev) => !prev),
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="p-3 rounded-xl bg-studio-950 border border-studio-800 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-slate-200">{item.label}</div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">{item.description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={item.enabled}
+                      onClick={item.onToggle}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        item.enabled ? 'bg-indigo-600' : 'bg-studio-700'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                          item.enabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ))}
               </div>
 
               {/* TTS Microservice Control Card */}

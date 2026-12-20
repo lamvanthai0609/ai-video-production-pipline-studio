@@ -2,22 +2,42 @@ import { Router, Request, Response } from 'express';
 import {
   clearFlowLogs,
   closeFlowAuthWindow,
+  getAllFlowImageStatuses,
   getFlowImageStatus,
   getFlowLogs,
   openFlowAuthWindow,
   startFlowImageService,
   stopFlowImageService,
 } from '../services/flowImageManagerService.js';
-import { CONFIG } from '../config.js';
+import { resolveFlowProfile } from '../config.js';
 import { VideoProject } from '../models/VideoProject.js';
 import { AppSettings } from '../models/AppSettings.js';
 
 const router = Router();
 
-// GET /api/flow-image/status
-router.get('/status', async (_req: Request, res: Response) => {
+function getProfileIdFromReq(req: Request) {
+  const raw =
+    (typeof req.query?.profileId === 'string' && req.query.profileId) ||
+    (typeof req.body?.profileId === 'string' && req.body.profileId) ||
+    'profile1';
+  return resolveFlowProfile(raw).id;
+}
+
+// GET /api/flow-image/profiles
+router.get('/profiles', async (_req: Request, res: Response) => {
   try {
-    const status = await getFlowImageStatus();
+    const profiles = await getAllFlowImageStatuses();
+    res.json({ profiles });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Lỗi khi lấy danh sách Flow Image profile' });
+  }
+});
+
+// GET /api/flow-image/status?profileId=profile1|profile2
+router.get('/status', async (req: Request, res: Response) => {
+  try {
+    const profileId = getProfileIdFromReq(req);
+    const status = await getFlowImageStatus(profileId);
     res.json(status);
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Lỗi khi kiểm tra trạng thái Flow Image' });
@@ -27,7 +47,12 @@ router.get('/status', async (_req: Request, res: Response) => {
 // POST /api/flow-image/start
 router.post('/start', async (req: Request, res: Response) => {
   try {
-    const { projectId, flowUrl } = (req.body || {}) as { projectId?: string; flowUrl?: string };
+    const { projectId, flowUrl, profileId } = (req.body || {}) as {
+      projectId?: string;
+      flowUrl?: string;
+      profileId?: string;
+    };
+    const resolvedProfileId = resolveFlowProfile(profileId).id;
     const settings = await AppSettings.findOne();
     const defaultFlowUrl = settings?.flowUrl || 'https://flow.google.com/';
     let startupFlowUrl = flowUrl || defaultFlowUrl;
@@ -42,6 +67,7 @@ router.post('/start', async (req: Request, res: Response) => {
     }
 
     const result = await startFlowImageService({
+      profileId: resolvedProfileId,
       startupFlowUrl,
       defaultFlowUrl,
     });
@@ -52,9 +78,10 @@ router.post('/start', async (req: Request, res: Response) => {
 });
 
 // POST /api/flow-image/stop
-router.post('/stop', async (_req: Request, res: Response) => {
+router.post('/stop', async (req: Request, res: Response) => {
   try {
-    const result = await stopFlowImageService();
+    const profileId = getProfileIdFromReq(req);
+    const result = await stopFlowImageService(profileId);
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Lỗi khi dừng Flow Image Service' });
@@ -64,8 +91,9 @@ router.post('/stop', async (_req: Request, res: Response) => {
 // POST /api/flow-image/auth/open
 router.post('/auth/open', async (req: Request, res: Response) => {
   try {
-    const { flowUrl } = req.body || {};
-    const result = await openFlowAuthWindow(flowUrl);
+    const { flowUrl, profileId } = (req.body || {}) as { flowUrl?: string; profileId?: string };
+    const resolvedProfileId = resolveFlowProfile(profileId).id;
+    const result = await openFlowAuthWindow(flowUrl, resolvedProfileId);
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Không thể mở cửa sổ Chrome đăng nhập' });
@@ -73,19 +101,23 @@ router.post('/auth/open', async (req: Request, res: Response) => {
 });
 
 // POST /api/flow-image/auth/close
-router.post('/auth/close', async (_req: Request, res: Response) => {
+router.post('/auth/close', async (req: Request, res: Response) => {
   try {
-    const result = await closeFlowAuthWindow();
+    const profileId = getProfileIdFromReq(req);
+    const result = await closeFlowAuthWindow(profileId);
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Không thể đóng cửa sổ Chrome đăng nhập' });
   }
 });
 
-// GET /api/flow-image/jobs/:jobId
+// GET /api/flow-image/jobs/:jobId?profileId=profile1|profile2
 router.get('/jobs/:jobId', async (req: Request, res: Response) => {
   try {
-    const baseUrl = CONFIG.FLOW_IMAGE_SERVICE_URL.replace(/\/+$/, '');
+    const profile = resolveFlowProfile(
+      typeof req.query?.profileId === 'string' ? req.query.profileId : undefined
+    );
+    const baseUrl = profile.url.replace(/\/+$/, '');
     const upstream = await fetch(`${baseUrl}/jobs/${req.params.jobId}`, {
       signal: AbortSignal.timeout(5000),
     });
@@ -96,15 +128,17 @@ router.get('/jobs/:jobId', async (req: Request, res: Response) => {
   }
 });
 
-// GET /api/flow-image/logs
-router.get('/logs', (_req: Request, res: Response) => {
-  res.json({ logs: getFlowLogs() });
+// GET /api/flow-image/logs?profileId=profile1|profile2
+router.get('/logs', (req: Request, res: Response) => {
+  const profileId = getProfileIdFromReq(req);
+  res.json({ profileId, logs: getFlowLogs(profileId) });
 });
 
 // POST /api/flow-image/logs/clear
-router.post('/logs/clear', (_req: Request, res: Response) => {
-  clearFlowLogs();
-  res.json({ success: true });
+router.post('/logs/clear', (req: Request, res: Response) => {
+  const profileId = getProfileIdFromReq(req);
+  clearFlowLogs(profileId);
+  res.json({ success: true, profileId });
 });
 
 export default router;

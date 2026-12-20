@@ -18,6 +18,7 @@ import {
   ImageOff,
 } from 'lucide-react';
 import {
+  FlowProfileId,
   IProjectStepConfig,
   ISceneAuditResult,
 } from '../../../../lib/interface/index.js';
@@ -74,7 +75,10 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
   const [isAllScenesExpanded, setIsAllScenesExpanded] = useState(false);
   const [sceneFilter, setSceneFilter] = useState<'all' | 'present' | 'missing'>('all');
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string; prompt: string } | null>(null);
-  const { data: flowStatus, refetch: refreshFlowStatus } = useFlowImageStatusQuery();
+  const [selectedProfileId, setSelectedProfileId] = useState<FlowProfileId>('profile1');
+  const { data: flowStatus, refetch: refreshFlowStatus } = useFlowImageStatusQuery({
+    profileId: selectedProfileId,
+  });
   const startFlowMutation = useStartFlowImageMutation();
   const stopFlowMutation = useStopFlowImageMutation();
   const [isOpeningAuth, setIsOpeningAuth] = useState(false);
@@ -88,11 +92,15 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
   }, [flowProjectId, projectId]);
 
   const savedFlowProjectId = runtimeFlowProjectId || flowProjectId;
+  const activePort = flowStatus?.port || (selectedProfileId === 'profile2' ? 8002 : 8001);
 
   const handleStartFlow = async () => {
-    setGenMessage('Đang khởi động Google Flow & mở Chrome...');
+    setGenMessage(`Đang khởi động Google Flow (${selectedProfileId === 'profile2' ? 'Profile 2' : 'Profile 1'}) & mở Chrome...`);
     try {
-      const res = await startFlowMutation.mutateAsync(projectId ? { projectId } : undefined);
+      const res = await startFlowMutation.mutateAsync({
+        ...(projectId ? { projectId } : {}),
+        profileId: selectedProfileId,
+      });
       setGenMessage(res.message);
     } catch (err: any) {
       setGenMessage(err?.response?.data?.error || err?.message || 'Lỗi khởi động Flow service');
@@ -100,9 +108,9 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
   };
 
   const handleStopFlow = async () => {
-    setGenMessage('Đang tắt Google Flow Image Service...');
+    setGenMessage(`Đang tắt Google Flow (${selectedProfileId === 'profile2' ? 'Profile 2' : 'Profile 1'})...`);
     try {
-      const res = await stopFlowMutation.mutateAsync();
+      const res = await stopFlowMutation.mutateAsync(selectedProfileId);
       setGenMessage(res.message);
     } catch (err: any) {
       setGenMessage(err?.response?.data?.error || err?.message || 'Lỗi khi tắt Flow service');
@@ -113,7 +121,7 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
     setIsOpeningAuth(true);
     setNeedAuthAlert(null);
     try {
-      const res = await openFlowAuthWindow(flowProjectUrl || undefined);
+      const res = await openFlowAuthWindow(flowProjectUrl || undefined, selectedProfileId);
       setGenMessage(res.data.message);
       await refreshFlowStatus();
     } catch (err: any) {
@@ -134,7 +142,7 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
     if (!projectId || isGenerating) return;
     setIsGenerating(true);
     setNeedAuthAlert(null);
-    setGenMessage('Đang kết nối Google Flow...');
+    setGenMessage(`Đang kết nối Google Flow (${selectedProfileId === 'profile2' ? 'Profile 2' : 'Profile 1'} :${activePort})...`);
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -142,7 +150,7 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
       const response = await fetch(getGenerateScenesStreamUrl(projectId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ flowProfileId: selectedProfileId }),
         signal: controller.signal,
       });
 
@@ -219,7 +227,7 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
       }`}
     >
       <div className="space-y-4">
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
+        <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-4">
           <div className="flex items-start gap-3 sm:gap-3.5 min-w-0">
             <input
               type="checkbox"
@@ -257,7 +265,7 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap shrink-0 pl-7 xl:pl-0">
             {onOpenWatermarkRemover && (
               <div className="relative group">
                 <button
@@ -326,6 +334,17 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
               <div className="flex items-center gap-2 text-xs">
                 <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
                 <span className="font-semibold text-slate-200">Tạo ảnh tự động (Google Flow)</span>
+                <select
+                  data-testid="flow-profile-select"
+                  value={selectedProfileId}
+                  onChange={(e) => setSelectedProfileId(e.target.value as FlowProfileId)}
+                  disabled={isGenerating || startFlowMutation.isPending}
+                  title="Chọn Chrome Profile để chạy Google Flow độc lập"
+                  className="px-2 py-0.5 rounded-md bg-studio-900 border border-studio-700 text-[11px] font-medium text-slate-200 focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+                >
+                  <option value="profile1">Profile 1 (:8001)</option>
+                  <option value="profile2">Profile 2 (:8002)</option>
+                </select>
                 <span
                   data-testid="flow-service-status"
                   className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
@@ -334,7 +353,7 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
                       : 'bg-slate-800 text-slate-400 border-studio-700'
                   }`}
                 >
-                  {flowStatus?.online ? 'Online :8001' : 'Offline'}
+                  {flowStatus?.online ? `Online :${activePort}` : 'Offline'}
                 </span>
                 {savedFlowProjectId && (
                   <span

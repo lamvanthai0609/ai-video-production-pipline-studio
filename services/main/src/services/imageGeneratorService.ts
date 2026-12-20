@@ -14,6 +14,7 @@ export interface IImageGenerationOptions {
   flowProjectId?: string;
   flowProjectUrl?: string;
   modelName?: string;
+  flowServiceUrl?: string;
 }
 
 export interface IImageGeneratorConfig {
@@ -68,7 +69,7 @@ export class ImageGeneratorService {
   }
 
   private async generateViaGoogleFlow(options: IImageGenerationOptions): Promise<IImageGenerationResult> {
-    const baseUrl = CONFIG.FLOW_IMAGE_SERVICE_URL.replace(/\/+$/, '');
+    const baseUrl = (options.flowServiceUrl || CONFIG.FLOW_IMAGE_SERVICE_URL).replace(/\/+$/, '');
     const submitRes = await fetch(`${baseUrl}/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

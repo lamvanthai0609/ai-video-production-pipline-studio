@@ -23,7 +23,16 @@ class JobManager:
         # Hàng đợi tuần tự 1 job tại 1 thời điểm trên chrome_profile
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self._stop_watchdog = threading.Event()
+        self._shutting_down = threading.Event()
         self._watchdog_thread: Optional[threading.Thread] = None
+
+    @property
+    def is_shutting_down(self) -> bool:
+        return self._shutting_down.is_set()
+
+    def mark_shutting_down(self) -> None:
+        self._shutting_down.set()
+        self._stop_watchdog.set()
 
     def _prune_old_jobs_locked(self) -> None:
         if len(self.jobs) < MAX_JOB_HISTORY:
@@ -75,6 +84,13 @@ class JobManager:
         model_name: Optional[str] = None,
     ) -> None:
         def _run() -> None:
+            if self._shutting_down.is_set():
+                self.update_job(
+                    job_id,
+                    status="failed",
+                    error="Flow Image Microservice đang tắt do trình duyệt Chrome đã đóng.",
+                )
+                return
             self.busy = True
             try:
                 self.update_job(job_id, status="running")

@@ -439,17 +439,26 @@ export const applyTTSOutputToProject = (projectId: string, taskId: string) =>
   );
 
 // Google Flow Image Microservice
-export const getFlowImageStatus = () => api.get<IFlowImageStatus>('/flow-image/status');
-export const startFlowImageService = (payload?: { projectId?: string; flowUrl?: string }) =>
+export const getFlowImageProfiles = () =>
+  api.get<{ profiles: IFlowImageStatus[] }>('/flow-image/profiles');
+export const getFlowImageStatus = (profileId: 'profile1' | 'profile2' = 'profile1') =>
+  api.get<IFlowImageStatus>('/flow-image/status', { params: { profileId } });
+export const startFlowImageService = (payload?: {
+  projectId?: string;
+  flowUrl?: string;
+  profileId?: 'profile1' | 'profile2';
+}) =>
   api.post<{ success: boolean; message: string; status: IFlowImageStatus }>('/flow-image/start', payload || {});
-export const stopFlowImageService = () =>
-  api.post<{ success: boolean; message: string; status: IFlowImageStatus }>('/flow-image/stop');
-export const openFlowAuthWindow = (flowUrl?: string) =>
-  api.post<{ success: boolean; message: string }>('/flow-image/auth/open', { flowUrl });
-export const closeFlowAuthWindow = () =>
-  api.post<{ success: boolean; message: string }>('/flow-image/auth/close');
-export const getFlowImageLogs = () => api.get<{ logs: string[] }>('/flow-image/logs');
-export const clearFlowImageLogs = () => api.post<{ success: boolean }>('/flow-image/logs/clear');
+export const stopFlowImageService = (profileId: 'profile1' | 'profile2' = 'profile1') =>
+  api.post<{ success: boolean; message: string; status: IFlowImageStatus }>('/flow-image/stop', { profileId });
+export const openFlowAuthWindow = (flowUrl?: string, profileId: 'profile1' | 'profile2' = 'profile1') =>
+  api.post<{ success: boolean; message: string }>('/flow-image/auth/open', { flowUrl, profileId });
+export const closeFlowAuthWindow = (profileId: 'profile1' | 'profile2' = 'profile1') =>
+  api.post<{ success: boolean; message: string }>('/flow-image/auth/close', { profileId });
+export const getFlowImageLogs = (profileId: 'profile1' | 'profile2' = 'profile1') =>
+  api.get<{ profileId?: string; logs: string[] }>('/flow-image/logs', { params: { profileId } });
+export const clearFlowImageLogs = (profileId: 'profile1' | 'profile2' = 'profile1') =>
+  api.post<{ success: boolean }>('/flow-image/logs/clear', { profileId });
 export const getGenerateScenesStreamUrl = (projectId: string) =>
   `${API_BASE_URL}/pipeline/${projectId}/generate-scenes`;
 

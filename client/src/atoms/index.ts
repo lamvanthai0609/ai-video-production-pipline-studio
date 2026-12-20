@@ -82,3 +82,17 @@ export const isCreateProjectOpenAtom = atom<boolean>(false);
 export const isSettingsOpenAtom = atom<boolean>(false);
 export const isSidebarCollapsedAtom = atom<boolean>(false);
 export const isMobileSidebarOpenAtom = atom<boolean>(false);
+
+// UI Performance & Visual Effects (persisted in localStorage)
+export const modalBackdropBlurEnabledAtom = atomWithStorage<boolean>(
+  'studio_modal_backdrop_blur',
+  false,
+  undefined,
+  { getOnInit: true }
+);
+export const particlesEnabledAtom = atomWithStorage<boolean>(
+  'studio_particles_enabled',
+  false,
+  undefined,
+  { getOnInit: true }
+);

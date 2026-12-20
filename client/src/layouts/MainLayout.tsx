@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import { useAtom } from 'jotai';
 import {
   isSidebarCollapsedAtom,
   isMobileSidebarOpenAtom,
   isSettingsOpenAtom,
+  modalBackdropBlurEnabledAtom,
+  particlesEnabledAtom,
 } from '../atoms/index.js';
 import { Sidebar } from '../components/Sidebar/index.js';
 import { SettingsModal } from '../components/SettingsModal/index.js';
@@ -16,12 +18,18 @@ export const MainLayout: React.FC = () => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useAtom(isSidebarCollapsedAtom);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useAtom(isMobileSidebarOpenAtom);
   const [isSettingsOpen, setIsSettingsOpen] = useAtom(isSettingsOpenAtom);
+  const [modalBackdropBlurEnabled] = useAtom(modalBackdropBlurEnabledAtom);
+  const [particlesEnabled] = useAtom(particlesEnabledAtom);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('no-modal-blur', !modalBackdropBlurEnabled);
+  }, [modalBackdropBlurEnabled]);
 
   const { data: systemStatus = null } = useSystemStatusQuery({ refetchInterval: 15000 });
 
   return (
     <div className="relative flex h-screen w-screen overflow-hidden bg-studio-950 text-slate-900 dark:text-slate-100 font-sans selection:bg-indigo-600 selection:text-white transition-colors duration-150">
-      <AntigravityParticles />
+      {particlesEnabled && <AntigravityParticles />}
 
       {/* Mobile Sidebar Backdrop */}
       {isMobileSidebarOpen && (

@@ -22,6 +22,8 @@ DEFAULT_FLOW_URL = os.environ.get("FLOW_DEFAULT_URL", "https://flow.google.com/"
 STARTUP_FLOW_URL = os.environ.get("FLOW_STARTUP_URL") or DEFAULT_FLOW_URL
 POST_SUCCESS_MIN_DELAY_SEC = 10.0
 POST_SUCCESS_MAX_DELAY_SEC = 15.0
+NEW_PROJECT_SETTLE_MIN_SEC = 10.0
+NEW_PROJECT_SETTLE_MAX_SEC = 12.0
 FLOW_PROJECT_ID_RE = re.compile(r"/project/([A-Za-z0-9_-]+)")
 
 # Thiết lập logger ghi file + console
@@ -478,6 +480,49 @@ FLOW_DOM_HELPERS_JS = r"""
       });
     },
 
+    isHomePageUi() {
+      const candidates = [...document.querySelectorAll('button, a, [role="tab"], [role="button"]')];
+      for (const el of candidates) {
+        if (!isVisible(el)) continue;
+        const txt = (
+          (el.getAttribute("aria-label") || "") +
+          " " +
+          (el.innerText || el.textContent || "")
+        )
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase();
+        if (!txt || txt.length > 60) continue;
+        if (/quy trình nhanh|quick workflows|học viện|academy/i.test(txt)) return true;
+        if (/new project|create project|dự án mới|tạo dự án/i.test(txt)) return true;
+        if (!/mới|new|create|tạo/i.test(txt) && /(^|\s)(dự án|projects)(\s|$)/i.test(txt)) {
+          return true;
+        }
+      }
+      return false;
+    },
+
+    tryClickProjectsTab() {
+      const candidates = [...document.querySelectorAll('button, a, [role="tab"], [role="button"]')];
+      for (const el of candidates) {
+        if (!isVisible(el)) continue;
+        const rawText = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+        const aria = (el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+        const combined = (aria + " " + rawText).replace(/\s+/g, " ").trim();
+        if (!combined || combined.length > 45) continue;
+        if (/mới|new|create|tạo/i.test(combined)) continue;
+
+        const cleanedText = rawText
+          .replace(/^(grid_view|dashboard|folder|apps|view_module|view_agenda|workspaces)\s+/i, "")
+          .trim();
+        if (/^(dự án|projects)$/i.test(cleanedText) || /(^|[\s_])(dự án|projects)(\s|$)/i.test(combined)) {
+          clickFully(el);
+          return true;
+        }
+      }
+      return false;
+    },
+
     tryClickNewProject() {
       const candidates = [...document.querySelectorAll('button, a, [role="button"]')];
       const pattern = /new project|create project|dự án mới|tạo dự án|start creating|\+\s*new/i;
@@ -494,6 +539,127 @@ FLOW_DOM_HELPERS_JS = r"""
         }
       }
       return false;
+    },
+
+    async ensureFlowAgentDisabled() {
+      const input = findPromptInput();
+      const composer = getPromptComposerRoot();
+      const arrow = findGenerateButton(input);
+
+      function describeControl(el) {
+        let extra = "";
+        const describedBy = el.getAttribute("aria-describedby");
+        if (describedBy) {
+          for (const id of describedBy.split(/\s+/)) {
+            const ref = id ? document.getElementById(id) : null;
+            if (ref) extra += " " + (ref.textContent || "");
+          }
+        }
+        return (
+          (el.getAttribute("aria-label") || "") +
+          " " +
+          (el.getAttribute("title") || "") +
+          " " +
+          (el.getAttribute("data-tooltip") || "") +
+          " " +
+          (el.textContent || "") +
+          " " +
+          extra
+        )
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase();
+      }
+
+      function getToggleState(el) {
+        const targets = [el, ...el.querySelectorAll('[role="switch"], input[type="checkbox"]')];
+        for (const t of targets) {
+          const ariaChecked = t.getAttribute("aria-checked");
+          if (ariaChecked === "true") return "on";
+          if (ariaChecked === "false") return "off";
+
+          const dataState = (t.getAttribute("data-state") || "").toLowerCase();
+          if (dataState === "checked" || dataState === "on") return "on";
+          if (dataState === "unchecked" || dataState === "off") return "off";
+
+          const ariaPressed = t.getAttribute("aria-pressed");
+          if (ariaPressed === "true") return "on";
+          if (ariaPressed === "false") return "off";
+
+          if (t.tagName === "INPUT" && t.type === "checkbox") {
+            return t.checked ? "on" : "off";
+          }
+        }
+
+        const desc = describeControl(el);
+        if (/(tắt|turn off|disable)\s+.*(tác nhân|agent)/i.test(desc)) return "on";
+        if (/(bật|turn on|enable)\s+.*(tác nhân|agent)/i.test(desc)) return "off";
+        return "unknown";
+      }
+
+      const rawCandidates = [
+        ...document.querySelectorAll(
+          '[role="switch"], input[type="checkbox"], button[aria-checked], button[data-state], button[aria-pressed], button'
+        ),
+      ].filter((el) => {
+        if (!isVisible(el)) return false;
+        if (el === arrow) return false;
+        if (composer && composer.contains(el)) return true;
+        if (arrow) {
+          const ar = arrow.getBoundingClientRect();
+          const er = el.getBoundingClientRect();
+          const dy = Math.abs((er.top + er.height / 2) - (ar.top + ar.height / 2));
+          const dx = ar.left - er.right;
+          if (dy <= 60 && dx >= -10 && dx <= 240) return true;
+        }
+        return false;
+      });
+
+      // Loại bỏ trùng lặp nếu cả parent button và child switch cùng xuất hiện
+      const unique = rawCandidates.filter(
+        (el, idx) => rawCandidates.findIndex((other) => other === el) === idx
+      );
+
+      let target = unique.find((el) => /tác nhân|flow agent|\bagent\b/i.test(describeControl(el)));
+
+      if (!target && arrow) {
+        const ar = arrow.getBoundingClientRect();
+        const switchesNearArrow = unique
+          .filter((el) => {
+            const isSwitchLike =
+              el.getAttribute("role") === "switch" ||
+              el.hasAttribute("aria-checked") ||
+              ["checked", "unchecked"].includes((el.getAttribute("data-state") || "").toLowerCase()) ||
+              Boolean(el.querySelector('[role="switch"], input[type="checkbox"]'));
+            if (!isSwitchLike) return false;
+            const er = el.getBoundingClientRect();
+            const dy = Math.abs((er.top + er.height / 2) - (ar.top + ar.height / 2));
+            const dx = ar.left - er.right;
+            return dy <= 40 && dx >= -10 && dx <= 180;
+          })
+          .sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+        target = switchesNearArrow[0];
+      }
+
+      if (!target) {
+        return { found: false, changed: false, state: "not_found" };
+      }
+
+      const state = getToggleState(target);
+      if (state === "off") {
+        return { found: true, changed: false, state: "already_off" };
+      }
+      if (state === "on") {
+        clickFully(target);
+        await sleep(450);
+        const newState = getToggleState(target);
+        return {
+          found: true,
+          changed: true,
+          state: newState === "off" ? "turned_off" : "clicked",
+        };
+      }
+      return { found: true, changed: false, state: "unknown" };
     },
 
     trySelectModel(modelName) {
@@ -802,6 +968,17 @@ class FlowEngine:
         if captcha_found:
             raise NeedAuthError(captcha_found)
 
+    def _disable_flow_agent_if_needed(self, page: Page) -> None:
+        try:
+            res = page.evaluate("() => window.__flowHelpers.ensureFlowAgentDisabled()")
+            if res and res.get("changed"):
+                logger.info(
+                    "Đã tắt chế độ Tác nhân Flow (Flow Agent) về chế độ tạo ảnh trực tiếp (state=%s).",
+                    res.get("state"),
+                )
+        except Exception as e:
+            logger.debug("Không kiểm tra được công tắc Tác nhân Flow: %s", e)
+
     def _ensure_project_ready(
         self,
         page: Page,
@@ -817,18 +994,13 @@ class FlowEngine:
                 page.evaluate(FLOW_DOM_HELPERS_JS)
                 probe = page.evaluate("() => window.__flowHelpers.preparePromptBox('')")
                 if probe and probe.get("ok") and cur_pid == expected_project_id:
+                    self._disable_flow_agent_if_needed(page)
                     if model_name:
                         page.evaluate("(m) => window.__flowHelpers.trySelectModel(m)", model_name)
                     return self._update_current_project_from_page(page)
                 if cur_pid != expected_project_id:
-                    # Nếu đã bị redirect hẳn về trang chủ có nút New project thì dừng chờ để tạo project mới
-                    has_new_btn = page.evaluate(
-                        """() => {
-                          const els = [...document.querySelectorAll('button, a, [role="button"]')];
-                          return els.some(e => /new project|create project|dự án mới|tạo dự án|start creating|\\+\\s*new/i.test((e.getAttribute('aria-label') || '') + ' ' + (e.textContent || '')));
-                        }"""
-                    )
-                    if has_new_btn:
+                    is_home = page.evaluate("() => window.__flowHelpers.isHomePageUi()")
+                    if is_home:
                         break
                 time.sleep(1.0)
                 self._check_auth_or_captcha(page)
@@ -839,32 +1011,52 @@ class FlowEngine:
                 page.url,
             )
 
-        # Kiểm tra xem đã có ô prompt chưa (khi không bắt buộc project cũ hoặc đúng project)
+        # Chỉ chấp nhận editor sẵn sàng khi URL đã nằm bên trong /project/<id> (tránh ô Tác nhân ở trang chủ)
         cur_pid, _ = extract_flow_project_info(page.url)
-        probe = page.evaluate("() => window.__flowHelpers.preparePromptBox('')")
-        if probe and probe.get("ok") and (not expected_project_id or cur_pid == expected_project_id):
-            if model_name:
-                page.evaluate("(m) => window.__flowHelpers.trySelectModel(m)", model_name)
-            return self._update_current_project_from_page(page)
+        if cur_pid is not None and (not expected_project_id or cur_pid == expected_project_id):
+            probe = page.evaluate("() => window.__flowHelpers.preparePromptBox('')")
+            if probe and probe.get("ok"):
+                self._disable_flow_agent_if_needed(page)
+                if model_name:
+                    page.evaluate("(m) => window.__flowHelpers.trySelectModel(m)", model_name)
+                return self._update_current_project_from_page(page)
 
-        # Nếu đang ở trang chủ flow.google.com chưa vào /project/... -> thử bấm nút Tạo dự án
+        # Đang ở trang chủ Google Flow -> kiểm tra nút Tạo dự án mới hoặc bấm tab Dự án trước
         clicked = page.evaluate("() => window.__flowHelpers.tryClickNewProject()")
+        if not clicked:
+            tab_clicked = page.evaluate("() => window.__flowHelpers.tryClickProjectsTab()")
+            if tab_clicked:
+                logger.info("Đã chuyển sang tab Dự án trên giao diện Google Flow mới, đang tìm nút Tạo dự án mới...")
+                for _ in range(10):
+                    time.sleep(0.5)
+                    self._check_auth_or_captcha(page)
+                    page.evaluate(FLOW_DOM_HELPERS_JS)
+                    clicked = page.evaluate("() => window.__flowHelpers.tryClickNewProject()")
+                    if clicked:
+                        break
+
         if clicked:
             logger.info("Đã bấm nút Tạo dự án mới trên Google Flow, đang chờ tải editor...")
             for _ in range(25):
                 time.sleep(0.8)
                 self._check_auth_or_captcha(page)
                 page.evaluate(FLOW_DOM_HELPERS_JS)
+                pid, purl = self._update_current_project_from_page(page)
                 probe = page.evaluate("() => window.__flowHelpers.preparePromptBox('')")
-                if probe and probe.get("ok"):
-                    # Chờ thêm tối đa ~3s để SPA cập nhật URL chứa /project/<id>
-                    for _ in range(10):
-                        pid, _ = self._update_current_project_from_page(page)
-                        if pid:
-                            break
-                        time.sleep(0.3)
+                if pid and probe and probe.get("ok"):
+                    settle_sec = random.uniform(NEW_PROJECT_SETTLE_MIN_SEC, NEW_PROJECT_SETTLE_MAX_SEC)
+                    logger.info(
+                        "Đã tạo project Google Flow mới: id=%s (%s). Đợi %.1fs để ổn định trước khi nhập prompt...",
+                        pid,
+                        purl or "",
+                        settle_sec,
+                    )
+                    deadline = time.time() + settle_sec
+                    while time.time() < deadline:
+                        time.sleep(min(2.0, max(0.2, deadline - time.time())))
+                        self._check_auth_or_captcha(page)
+                    self._disable_flow_agent_if_needed(page)
                     if model_name:
-                        time.sleep(0.5)
                         page.evaluate("(m) => window.__flowHelpers.trySelectModel(m)", model_name)
                     return self._update_current_project_from_page(page)
 
@@ -912,6 +1104,16 @@ class FlowEngine:
                     expected_project_id=flow_project_id,
                 )
                 page.evaluate(FLOW_DOM_HELPERS_JS)
+
+                cur_pid, _ = self._update_current_project_from_page(page)
+                if not cur_pid and not resolved_pid:
+                    self._check_auth_or_captcha(page)
+                    raise RuntimeError(
+                        "Chưa vào được màn hình dự án (/project/...) trên Google Flow. "
+                        "Dừng gửi prompt để tránh chạy nhầm chế độ Tác nhân ở trang chủ."
+                    )
+
+                self._disable_flow_agent_if_needed(page)
 
                 # 1) Lấy tọa độ tâm ô prompt + chụp baseline ảnh
                 box = page.evaluate(

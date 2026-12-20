@@ -152,10 +152,16 @@ export interface IAppSettings {
   flowModelName?: string;
 }
 
+export type FlowProfileId = 'profile1' | 'profile2';
+
 export interface IFlowImageStatus {
+  profileId?: FlowProfileId;
+  label?: string;
   online: boolean;
   status: 'offline' | 'starting' | 'online' | 'stopping';
   port: number;
+  profile_name?: string;
+  profile_dir?: string;
   busy?: boolean;
   browser_open?: boolean;
   current_flow_project_id?: string | null;

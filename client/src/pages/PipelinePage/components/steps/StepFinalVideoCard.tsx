@@ -38,7 +38,7 @@ export const StepFinalVideoCard: React.FC<StepFinalVideoCardProps> = ({
       }`}
     >
       <div className="space-y-4">
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
+        <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-4">
           <div className="flex items-start gap-3 sm:gap-3.5 min-w-0">
             <input
               type="checkbox"
@@ -74,7 +74,7 @@ export const StepFinalVideoCard: React.FC<StepFinalVideoCardProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 pl-7 xl:pl-0">
             {onOpenCapCutEditor && (
               <button
                 onClick={onOpenCapCutEditor}

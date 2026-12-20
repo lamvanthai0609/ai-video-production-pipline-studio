@@ -17,6 +17,7 @@ import { generateContentWithGemini, sendChatMessage } from '../services/geminiSe
 import { generateImagePromptsInBatches } from '../services/imagePromptBatchService.js';
 import { assembleSlideshowVideo, muxAudioAndVideo, getMediaDuration } from '../services/ffmpegService.js';
 import { ImageGeneratorService } from '../services/imageGeneratorService.js';
+import { resolveFlowProfile } from '../config.js';
 
 const router = Router();
 
@@ -594,11 +595,13 @@ const abortableSleep = async (ms: number, isAborted: () => boolean): Promise<voi
 // POST /api/pipeline/:id/generate-scenes - Step 5 Auto-generate missing scenes via Google Flow (SSE)
 router.post('/:id/generate-scenes', async (req: Request, res: Response) => {
   const id = String(req.params.id);
-  const { sceneIndices, flowUrl, modelName } = (req.body || {}) as {
+  const { sceneIndices, flowUrl, modelName, flowProfileId } = (req.body || {}) as {
     sceneIndices?: string[];
     flowUrl?: string;
     modelName?: string;
+    flowProfileId?: string;
   };
+  const selectedProfile = resolveFlowProfile(flowProfileId);
 
   try {
     const project = await VideoProject.findById(id);
@@ -650,7 +653,8 @@ router.post('/:id/generate-scenes', async (req: Request, res: Response) => {
     sendSSE({
       type: 'start',
       total: targets.length,
-      message: `Bắt đầu tự động tạo ${targets.length} ảnh qua Google Flow...`,
+      profileId: selectedProfile.id,
+      message: `Bắt đầu tự động tạo ${targets.length} ảnh qua Google Flow (${selectedProfile.label} - cổng ${selectedProfile.port})...`,
     });
 
     let completedCount = 0;
@@ -681,6 +685,7 @@ router.post('/:id/generate-scenes', async (req: Request, res: Response) => {
         flowProjectId: currentFlowProjectId || undefined,
         flowProjectUrl: currentFlowProjectUrl || undefined,
         modelName: resolvedModelName,
+        flowServiceUrl: selectedProfile.url,
       });
 
       if (

@@ -14,7 +14,7 @@ if sys.platform == "win32":
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.flow_engine import DEFAULT_FLOW_URL, STARTUP_FLOW_URL, flow_engine, logger
+from app.flow_engine import CHROME_PROFILE_DIR, DEFAULT_FLOW_URL, STARTUP_FLOW_URL, flow_engine, logger
 from app.job_manager import job_manager
 from app.schemas import AuthOpenRequest, GenerateImageRequest, GenerateImageResponse, JobStatusResponse
 
@@ -30,13 +30,16 @@ def _trigger_process_exit(reason: str) -> None:
         _exiting = True
 
     logger.info("%s. Đang tắt Flow Image Microservice...", reason)
-    job_manager.stop_watchdog()
+    job_manager.mark_shutting_down()
 
     def _shutdown_worker() -> None:
-        try:
-            job_manager.close_worker_browser_sync()
-        except Exception:
-            pass
+        # Chỉ đóng browser qua executor nếu Chrome vẫn đang mở (ví dụ /system/shutdown);
+        # nếu người dùng vừa đóng Chrome thì không chờ phía sau các job đang xếp hàng để tránh mở lại Chrome.
+        if flow_engine.is_browser_open:
+            try:
+                job_manager.close_worker_browser_sync()
+            except Exception:
+                pass
         for handler in list(logger.handlers):
             try:
                 handler.flush()
@@ -47,7 +50,7 @@ def _trigger_process_exit(reason: str) -> None:
             sys.stderr.flush()
         except Exception:
             pass
-        time.sleep(0.3)
+        time.sleep(0.25)
         os._exit(0)
 
     threading.Thread(target=_shutdown_worker, daemon=True).start()
@@ -87,10 +90,13 @@ app.add_middleware(
 
 @app.get("/health", summary="Kiểm tra trạng thái service và profile")
 def health_check():
+    port = int(os.environ.get("FLOW_PORT", "8001"))
     return {
         "status": "online",
         "service": "flow-image-service",
-        "port": 8001,
+        "port": port,
+        "profile_name": CHROME_PROFILE_DIR.name,
+        "profile_dir": str(CHROME_PROFILE_DIR),
         "busy": job_manager.busy,
         "browser_open": flow_engine.is_browser_open,
         "current_flow_project_id": flow_engine.current_flow_project_id,
@@ -102,6 +108,12 @@ def health_check():
 
 @app.post("/generate", response_model=GenerateImageResponse, summary="Xếp hàng tạo 1 ảnh qua Google Flow")
 def generate_image(req: GenerateImageRequest):
+    if job_manager.is_shutting_down:
+        raise HTTPException(
+            status_code=503,
+            detail="Flow Image Microservice đang tắt.",
+        )
+
     if flow_engine.is_auth_open:
         raise HTTPException(
             status_code=409,

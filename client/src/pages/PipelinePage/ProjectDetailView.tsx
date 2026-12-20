@@ -224,8 +224,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         </div>
 
         {/* Dynamic Progress Bar & Path Header */}
-        <div className="pt-2.5 border-t border-studio-800/80 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="pt-2.5 border-t border-studio-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-3 shrink-0">
             <span className="font-semibold text-slate-200 whitespace-nowrap">
               Tiến độ:{' '}
               <span className="text-indigo-400 font-bold">
@@ -245,7 +245,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             </div>
           </div>
 
-          <div className="text-[11px] text-slate-400 font-mono truncate max-w-md">
+          <div className="text-[11px] text-slate-400 font-mono truncate min-w-0 lg:max-w-md">
             Đường dẫn: <span className="text-slate-300">{currentProject.folderPath}</span>
           </div>
         </div>

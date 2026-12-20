@@ -182,11 +182,15 @@ export const useClearTTSLogsMutation = () => {
 };
 
 // Google Flow Image Microservice Hooks
-export const useFlowImageStatusQuery = (options?: { refetchInterval?: number | false }) => {
+export const useFlowImageStatusQuery = (options?: {
+  profileId?: 'profile1' | 'profile2';
+  refetchInterval?: number | false;
+}) => {
+  const profileId = options?.profileId ?? 'profile1';
   return useQuery({
-    queryKey: queryKeys.flowImage.status,
+    queryKey: [...queryKeys.flowImage.status, profileId],
     queryFn: async () => {
-      const res = await getFlowImageStatus();
+      const res = await getFlowImageStatus(profileId);
       return res.data;
     },
     refetchInterval: options?.refetchInterval ?? 5000,
@@ -196,7 +200,11 @@ export const useFlowImageStatusQuery = (options?: { refetchInterval?: number | f
 export const useStartFlowImageMutation = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (payload?: { projectId?: string; flowUrl?: string }) => {
+    mutationFn: async (payload?: {
+      projectId?: string;
+      flowUrl?: string;
+      profileId?: 'profile1' | 'profile2';
+    }) => {
       const res = await startFlowImageService(payload);
       return res.data;
     },
@@ -209,8 +217,8 @@ export const useStartFlowImageMutation = () => {
 export const useStopFlowImageMutation = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async () => {
-      const res = await stopFlowImageService();
+    mutationFn: async (profileId?: 'profile1' | 'profile2') => {
+      const res = await stopFlowImageService(profileId ?? 'profile1');
       return res.data;
     },
     onSettled: () => {
@@ -219,11 +227,16 @@ export const useStopFlowImageMutation = () => {
   });
 };
 
-export const useFlowImageLogsQuery = (options?: { refetchInterval?: number | false; enabled?: boolean }) => {
+export const useFlowImageLogsQuery = (options?: {
+  profileId?: 'profile1' | 'profile2';
+  refetchInterval?: number | false;
+  enabled?: boolean;
+}) => {
+  const profileId = options?.profileId ?? 'profile1';
   return useQuery({
-    queryKey: queryKeys.flowImage.logs,
+    queryKey: [...queryKeys.flowImage.logs, profileId],
     queryFn: async () => {
-      const res = await getFlowImageLogs();
+      const res = await getFlowImageLogs(profileId);
       return res.data.logs || [];
     },
     refetchInterval: options?.refetchInterval ?? 2000,

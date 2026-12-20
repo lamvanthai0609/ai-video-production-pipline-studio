@@ -21,7 +21,8 @@ if exist "venv\Scripts\python.exe" (
     )
 )
 
-%PY_CMD% -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+if "%FLOW_PORT%"=="" set "FLOW_PORT=8001"
+%PY_CMD% -m uvicorn app.main:app --host 127.0.0.1 --port %FLOW_PORT%
 if %ERRORLEVEL% neq 0 (
     if "%1"=="" (
         echo.
