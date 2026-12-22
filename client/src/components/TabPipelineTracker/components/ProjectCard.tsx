@@ -434,10 +434,10 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   return (
     <div
       onClick={() => onOpenDetail(project._id)}
-      className="p-5 rounded-2xl bg-studio-900 border border-studio-800 hover:border-indigo-500/50 hover:shadow-xl hover:shadow-indigo-500/5 transition-all duration-200 cursor-pointer group flex flex-col h-full relative select-none"
+      className="p-4 rounded-2xl bg-studio-900 border border-studio-800 hover:border-indigo-500/50 hover:shadow-xl hover:shadow-indigo-500/5 transition-all duration-200 cursor-pointer group flex flex-col h-full relative select-none"
     >
       {/* Top Header: Badge & Label/Script Pickers + ⋯ Menu */}
-      <div className="flex items-start justify-between gap-2 mb-2.5">
+      <div className="flex items-start justify-between gap-2 mb-2">
         <div className="flex items-center flex-wrap gap-1.5 min-w-0">
           <ProjectTypeBadge projectType={project.projectTypeId} showStepCount={false} />
           {resolvedScriptTemplate && (
@@ -456,29 +456,29 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       <div className="flex-1 flex flex-col">
         {/* Title: 2 lines with fixed min-height for uniform card alignment */}
         <h3
-          className="font-bold text-base text-white group-hover:text-indigo-400 transition-colors line-clamp-2 min-h-[3rem] leading-snug mb-1"
+          className="font-bold text-base text-white group-hover:text-indigo-400 transition-colors line-clamp-2 min-h-[2.75rem] leading-snug mb-1.5"
           title={project.title}
         >
           {project.title}
         </h3>
 
-        {/* Slug: single line muted text with ellipsis */}
-        <p
-          className="text-xs font-mono text-slate-500 truncate mb-2"
-          title={`Slug: ${project.slug}`}
-        >
-          {project.slug}
-        </p>
-
-        {/* Created Date */}
-        <div className="flex items-center gap-1.5 text-xs text-slate-400 mb-4">
-          <Calendar className="w-3.5 h-3.5 text-slate-500" />
-          <span>{formattedDate}</span>
+        {/* Meta Row: Created Date & Slug on a single compact line */}
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-400 mb-3 min-w-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Calendar className="w-3.5 h-3.5 text-slate-500" />
+            <span>{formattedDate}</span>
+          </div>
+          <p
+            className="text-xs font-mono text-slate-500 truncate min-w-0 text-right"
+            title={`Slug: ${project.slug}`}
+          >
+            {project.slug}
+          </p>
         </div>
       </div>
 
       {/* Pinned Bottom Section: Stepper & CTA */}
-      <div className="mt-auto pt-3.5 border-t border-studio-800/60 space-y-3">
+      <div className="mt-auto pt-2.5 border-t border-studio-800/60 space-y-2">
         {/* Step Status Text & Percentage */}
         <div className="flex items-center justify-between text-xs">
           <span className="font-semibold text-slate-300 truncate pr-2">
@@ -509,7 +509,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             e.stopPropagation();
             onOpenDetail(project._id);
           }}
-          className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-studio-850 hover:bg-indigo-600 text-slate-200 hover:text-white transition-all text-xs font-semibold group/btn border border-studio-800 hover:border-indigo-500 shadow-sm"
+          className="w-full flex items-center justify-between px-3.5 py-2 rounded-xl bg-studio-850 hover:bg-indigo-600 text-slate-200 hover:text-white transition-all text-xs font-semibold group/btn border border-studio-800 hover:border-indigo-500 shadow-sm"
         >
           <div className="flex items-center gap-2 overflow-hidden">
             {isAllCompleted ? (

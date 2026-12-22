@@ -45,6 +45,7 @@ import {
 } from '../../lib/hook/queries/index.js';
 import { IToolImageItem, IToolAudioInfo } from '../../lib/interface/index.js';
 import { formatSecondsToMMSS } from '../TabVideoTools/common.js';
+import { API_BASE_URL } from '../../lib/config/ports.js';
 
 interface SubtitleCue {
   id: number;
@@ -387,7 +388,6 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
   // Resolve proper full streaming URL for audio (using range-supporting project media endpoint)
   const resolvedAudioUrl = useMemo(() => {
     if (!audioTrack) return '';
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
     if (projectId && audioTrack.fileName) {
       return `${API_BASE_URL}/projects/${projectId}/media/${encodeURIComponent(audioTrack.fileName)}`;
     }
@@ -805,8 +805,6 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
 
   // Multi-track Audio Playback Sync
   useEffect(() => {
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
-
     if (!isPlaying) {
       secondaryAudioRefs.current.forEach((el) => {
         if (!el.paused) el.pause();
@@ -1417,7 +1415,6 @@ export const CapCutEditorModal: React.FC<CapCutEditorModalProps> = ({
     setExportError(null);
     setExportedVideoUrl(null);
 
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
     const renderUrl = `${API_BASE_URL}/tools/render-slideshow`;
 
     try {

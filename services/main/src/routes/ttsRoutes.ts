@@ -6,6 +6,9 @@ import { VideoProject } from '../models/VideoProject.js';
 import { createProjectFolderStructure } from '../services/fileSystemService.js';
 import {
   getTTSStatus,
+  getTTSProviderConfig,
+  setTTSProviderConfig,
+  getActiveTTSBaseUrl,
   startTTSService,
   stopTTSService,
   getOutputsInfo,
@@ -16,6 +19,31 @@ import {
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
+
+// GET /api/tts/config - Lấy cấu hình nguồn TTS (local hoặc colab)
+router.get('/config', (_req: Request, res: Response) => {
+  const cfg = getTTSProviderConfig();
+  res.json({
+    ...cfg,
+    activeUrl: getActiveTTSBaseUrl(),
+  });
+});
+
+// POST /api/tts/config - Đổi nguồn TTS (local hoặc colab) & kiểm tra kết nối
+router.post('/config', async (req: Request, res: Response) => {
+  try {
+    const { provider, colabUrl } = req.body || {};
+    const cfg = setTTSProviderConfig({ provider, colabUrl });
+    const status = await getTTSStatus();
+    res.json({
+      success: true,
+      config: { ...cfg, activeUrl: getActiveTTSBaseUrl() },
+      status,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Cấu hình TTS không hợp lệ' });
+  }
+});
 
 // GET /api/tts/status - Kiểm tra trạng thái runtime & GPU của TTS
 router.get('/status', async (_req: Request, res: Response) => {
@@ -91,8 +119,9 @@ router.post('/outputs/clear', (_req: Request, res: Response) => {
 // Proxy GET /api/tts/models - Lấy danh sách voice models từ microservice
 router.get('/models', async (_req: Request, res: Response) => {
   try {
-    const ttsRes = await fetch('http://127.0.0.1:8000/api/models', {
-      signal: AbortSignal.timeout(5000),
+    const baseUrl = getActiveTTSBaseUrl();
+    const ttsRes = await fetch(`${baseUrl}/api/models`, {
+      signal: AbortSignal.timeout(8000),
     });
     if (!ttsRes.ok) {
       return res.status(ttsRes.status).json({ error: 'Không thể kết nối đến TTS Microservice' });
@@ -108,8 +137,9 @@ router.get('/models', async (_req: Request, res: Response) => {
 router.get('/models/:modelName(*)/speakers', async (req: Request, res: Response) => {
   try {
     const modelName = String(req.params.modelName || '');
-    const ttsRes = await fetch(`http://127.0.0.1:8000/api/models/${encodeURIComponent(modelName)}/speakers`, {
-      signal: AbortSignal.timeout(10000),
+    const baseUrl = getActiveTTSBaseUrl();
+    const ttsRes = await fetch(`${baseUrl}/api/models/${encodeURIComponent(modelName)}/speakers`, {
+      signal: AbortSignal.timeout(20000),
     });
     if (!ttsRes.ok) {
       return res.status(ttsRes.status).json({ error: 'Không thể nạp danh sách speakers' });
@@ -155,10 +185,10 @@ router.post('/synthesize', upload.single('file'), async (req: Request, res: Resp
       form.append('target_lufs', String(parsedLufs));
     }
 
-    const ttsRes = await fetch('http://127.0.0.1:8000/api/synthesize', {
+    const ttsRes = await fetch(`${getActiveTTSBaseUrl()}/api/synthesize`, {
       method: 'POST',
       body: form,
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(25000),
     });
 
     if (!ttsRes.ok) {
@@ -177,8 +207,8 @@ router.post('/synthesize', upload.single('file'), async (req: Request, res: Resp
 // Proxy GET /api/tts/tasks/:taskId - Lấy tiến trình xử lý
 router.get('/tasks/:taskId', async (req: Request, res: Response) => {
   try {
-    const ttsRes = await fetch(`http://127.0.0.1:8000/api/tasks/${req.params.taskId}`, {
-      signal: AbortSignal.timeout(5000),
+    const ttsRes = await fetch(`${getActiveTTSBaseUrl()}/api/tasks/${req.params.taskId}`, {
+      signal: AbortSignal.timeout(10000),
     });
     if (!ttsRes.ok) {
       return res.status(ttsRes.status).json({ error: 'Không tìm thấy thông tin task' });
@@ -193,9 +223,9 @@ router.get('/tasks/:taskId', async (req: Request, res: Response) => {
 // Proxy POST /api/tts/tasks/:taskId/cancel - Hủy tác vụ
 router.post('/tasks/:taskId/cancel', async (req: Request, res: Response) => {
   try {
-    const ttsRes = await fetch(`http://127.0.0.1:8000/api/tasks/${req.params.taskId}/cancel`, {
+    const ttsRes = await fetch(`${getActiveTTSBaseUrl()}/api/tasks/${req.params.taskId}/cancel`, {
       method: 'POST',
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(10000),
     });
     const data = await ttsRes.json();
     res.status(ttsRes.status).json(data);
@@ -207,10 +237,11 @@ router.post('/tasks/:taskId/cancel', async (req: Request, res: Response) => {
 // GET /api/tts/stream/:taskId/mp3 - Stream file âm thanh MP3 nghe thử trực tiếp
 router.get('/stream/:taskId/mp3', async (req: Request, res: Response) => {
   try {
-    const ttsRes = await fetch(`http://127.0.0.1:8000/api/download/${req.params.taskId}/mp3`);
+    const baseUrl = getActiveTTSBaseUrl();
+    const ttsRes = await fetch(`${baseUrl}/api/download/${req.params.taskId}/mp3`);
     if (!ttsRes.ok) {
       // Fallback thử tải wav nếu chưa có mp3
-      const wavRes = await fetch(`http://127.0.0.1:8000/api/download/${req.params.taskId}/wav`);
+      const wavRes = await fetch(`${baseUrl}/api/download/${req.params.taskId}/wav`);
       if (wavRes.ok) {
         res.setHeader('Content-Type', 'audio/wav');
         const buffer = Buffer.from(await wavRes.arrayBuffer());
@@ -229,7 +260,7 @@ router.get('/stream/:taskId/mp3', async (req: Request, res: Response) => {
 // GET /api/tts/stream/:taskId/wav - Stream file âm thanh nghe thử trực tiếp
 router.get('/stream/:taskId/wav', async (req: Request, res: Response) => {
   try {
-    const ttsRes = await fetch(`http://127.0.0.1:8000/api/download/${req.params.taskId}/wav`);
+    const ttsRes = await fetch(`${getActiveTTSBaseUrl()}/api/download/${req.params.taskId}/wav`);
     if (!ttsRes.ok) {
       return res.status(ttsRes.status).send('Không thể tải file âm thanh');
     }
@@ -244,7 +275,7 @@ router.get('/stream/:taskId/wav', async (req: Request, res: Response) => {
 // GET /api/tts/stream/:taskId/srt - Tải nội dung file phụ đề SRT
 router.get('/stream/:taskId/srt', async (req: Request, res: Response) => {
   try {
-    const ttsRes = await fetch(`http://127.0.0.1:8000/api/download/${req.params.taskId}/srt`);
+    const ttsRes = await fetch(`${getActiveTTSBaseUrl()}/api/download/${req.params.taskId}/srt`);
     if (!ttsRes.ok) {
       return res.status(ttsRes.status).send('Không thể tải file phụ đề');
     }
@@ -276,14 +307,15 @@ router.post('/projects/:projectId/apply-output', async (req: Request, res: Respo
     let audioFileName = 'audio.mp3';
     let audioSaved = false;
 
-    const mp3Res = await fetch(`http://127.0.0.1:8000/api/download/${taskId}/mp3`);
+    const baseUrl = getActiveTTSBaseUrl();
+    const mp3Res = await fetch(`${baseUrl}/api/download/${taskId}/mp3`);
     if (mp3Res.ok) {
       const mp3Buffer = Buffer.from(await mp3Res.arrayBuffer());
       fs.writeFileSync(path.join(project.folderPath, 'audio.mp3'), mp3Buffer);
       audioSaved = true;
     }
 
-    const wavRes = await fetch(`http://127.0.0.1:8000/api/download/${taskId}/wav`);
+    const wavRes = await fetch(`${baseUrl}/api/download/${taskId}/wav`);
     if (wavRes.ok) {
       const wavBuffer = Buffer.from(await wavRes.arrayBuffer());
       fs.writeFileSync(path.join(project.folderPath, 'audio.wav'), wavBuffer);
@@ -298,7 +330,7 @@ router.post('/projects/:projectId/apply-output', async (req: Request, res: Respo
     }
 
     // 2. Fetch & save SRT subtitle
-    const srtRes = await fetch(`http://127.0.0.1:8000/api/download/${taskId}/srt`);
+    const srtRes = await fetch(`${baseUrl}/api/download/${taskId}/srt`);
     if (!srtRes.ok) {
       return res.status(400).json({ error: 'Không thể lấy file phụ đề từ TTS service' });
     }

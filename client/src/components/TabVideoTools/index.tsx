@@ -43,6 +43,7 @@ import {
   IToolBrandImage,
 } from '../../lib/interface/index.js';
 import { getProjectScenesForTool } from '../../lib/service/api.js';
+import { API_BASE_URL } from '../../lib/config/ports.js';
 import {
   useProjectsQuery,
   useUploadToolImagesMutation,
@@ -696,7 +697,6 @@ export const TabVideoTools: React.FC<TabVideoToolsProps> = ({
     setRenderLogs([]);
     setRenderedResult(null);
 
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
     const url = `${API_BASE_URL}/tools/render-slideshow`;
 
     try {

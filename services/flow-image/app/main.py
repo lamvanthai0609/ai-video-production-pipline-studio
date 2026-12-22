@@ -88,9 +88,22 @@ app.add_middleware(
 )
 
 
+def _default_flow_port() -> int:
+    try:
+        import json
+        from pathlib import Path
+        ports_file = Path(__file__).resolve().parents[3] / "ports.json"
+        if ports_file.exists():
+            data = json.loads(ports_file.read_text(encoding="utf-8"))
+            return int(data.get("flowImage", {}).get("profile1", 8201))
+    except Exception:
+        pass
+    return 8201
+
+
 @app.get("/health", summary="Kiểm tra trạng thái service và profile")
 def health_check():
-    port = int(os.environ.get("FLOW_PORT", "8001"))
+    port = int(os.environ.get("FLOW_PORT") or _default_flow_port())
     return {
         "status": "online",
         "service": "flow-image-service",

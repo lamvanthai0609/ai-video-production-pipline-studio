@@ -4,8 +4,31 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 
-const BACKEND_PORT = process.env.PORT || 5000;
-const CLIENT_PORT = 5173;
+function loadPorts() {
+  const defaults = { main: 8000, client: 5173 };
+  const candidates = [
+    path.resolve(__dirname, '..', 'ports.json'),
+    ...(process.resourcesPath ? [path.join(process.resourcesPath, 'ports.json')] : []),
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+        return {
+          main: Number(raw && raw.main) || defaults.main,
+          client: Number(raw && raw.client) || defaults.client,
+        };
+      }
+    } catch {
+      // Fallback to defaults
+    }
+  }
+  return defaults;
+}
+
+const PORTS = loadPorts();
+const BACKEND_PORT = process.env.PORT || PORTS.main;
+const CLIENT_PORT = PORTS.client;
 const BACKEND_HEALTH_URL = `http://127.0.0.1:${BACKEND_PORT}/api/health`;
 const DEV_CLIENT_URL = `http://localhost:${CLIENT_PORT}`;
 const PROD_CLIENT_URL = `http://127.0.0.1:${BACKEND_PORT}`;

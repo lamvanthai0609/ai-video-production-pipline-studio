@@ -38,6 +38,7 @@ import {
   useTTSSpeakersQuery,
 } from '../../lib/hook/queries/index.js';
 import { TtsLoudnessControl } from '../TtsLoudnessControl/index.js';
+import { TtsProviderSwitcher } from '../TtsProviderSwitcher/index.js';
 
 const CHAPTERS_PAGE_SIZE = 150;
 
@@ -401,6 +402,51 @@ export const TabPdfTts: React.FC = () => {
       await cancelPdfBatchExport(activeJob.jobId);
     } catch (err) {
       console.error('Cancel job error:', err);
+    }
+  };
+
+  const handleResumeUnfinished = async () => {
+    if (!pdfInfo || !activeJob) return;
+    if (!outputDir.trim()) {
+      alert('Vui lòng chọn thư mục lưu file audio');
+      return;
+    }
+    if (!ttsStatus?.online) {
+      alert('TTS Service chưa khởi động. Vui lòng bật TTS Service hoặc dán link Colab mới trước.');
+      return;
+    }
+
+    const unfinishedSet = new Set(
+      activeJob.chapters
+        .filter((c) => c.status !== 'completed' && c.status !== 'skipped')
+        .map((c) => c.chapterIndex)
+    );
+    const chaptersToResume = pdfInfo.chapters.filter((ch) => unfinishedSet.has(ch.index));
+    if (chaptersToResume.length === 0) return;
+
+    try {
+      setIsStartingExport(true);
+      const res = await startPdfBatchExport({
+        filePath: pdfInfo.filePath,
+        chapters: chaptersToResume,
+        outputDir: outputDir.trim(),
+        cleanOptions,
+        ttsConfig: {
+          model: selectedModel,
+          speaker: selectedSpeaker || undefined,
+          pauseDuration,
+          targetLufs: enableLoudness ? targetLufs : null,
+          outputFormat,
+          exportSrt,
+        },
+        skipExisting: true,
+        mergeIntoSingleFile,
+      });
+      setActiveJob(res.data);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || err?.message || 'Lỗi khởi tạo tiếp tục Export TTS');
+    } finally {
+      setIsStartingExport(false);
     }
   };
 
@@ -900,9 +946,9 @@ export const TabPdfTts: React.FC = () => {
                   {ttsStatus?.online ? (
                     <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      TTS Online
+                      {ttsStatus?.provider === 'colab' ? 'Colab TTS Online' : 'TTS Online'}
                     </span>
-                  ) : (
+                  ) : ttsStatus?.provider !== 'colab' ? (
                     <button
                       type="button"
                       onClick={async () => {
@@ -915,9 +961,11 @@ export const TabPdfTts: React.FC = () => {
                       <Sparkles className="w-3.5 h-3.5" />
                       {startTtsMutation.isPending ? 'Đang bật TTS...' : 'Khởi động TTS Service'}
                     </button>
-                  )}
+                  ) : null}
                 </div>
               </div>
+
+              <TtsProviderSwitcher compact />
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                 <div>
@@ -1074,73 +1122,145 @@ export const TabPdfTts: React.FC = () => {
               </div>
 
               {/* Batch Job Progress */}
-              {activeJob && (
-                <div className="bg-studio-950 border border-studio-800 rounded-xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-white">
-                      Tiến độ: {activeJob.completedChapters}/{activeJob.totalChapters} chương
-                      {activeJob.currentChapterTitle ? ` · Đang đọc: ${activeJob.currentChapterTitle}` : ''}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                        activeJob.status === 'completed'
-                          ? 'bg-emerald-500/15 text-emerald-400'
-                          : activeJob.status === 'failed'
-                            ? 'bg-rose-500/15 text-rose-400'
-                            : activeJob.status === 'cancelled'
-                              ? 'bg-amber-500/15 text-amber-400'
-                              : 'bg-indigo-500/15 text-indigo-300'
-                      }`}
-                    >
-                      {activeJob.status}
-                    </span>
-                  </div>
+              {activeJob && (() => {
+                const currentChapter =
+                  activeJob.chapters.find((c) => c.chapterIndex === activeJob.currentChapterIndex) ||
+                  activeJob.chapters.find((c) => c.status === 'processing');
+                const chapterPct = Math.max(0, Math.min(100, Math.round(currentChapter?.ttsProgress ?? 0)));
+                const failedChapters = activeJob.chapters.filter((c) => c.status === 'failed');
+                const unfinishedChapters = activeJob.chapters.filter(
+                  (c) => c.status !== 'completed' && c.status !== 'skipped'
+                );
+                const canResume = !isJobRunning && unfinishedChapters.length > 0;
+                const overallPct =
+                  activeJob.totalChapters > 0
+                    ? Math.min(
+                        100,
+                        Math.round(
+                          ((activeJob.completedChapters +
+                            (currentChapter?.status === 'processing' ? chapterPct / 100 : 0)) /
+                            activeJob.totalChapters) *
+                            100
+                        )
+                      )
+                    : 0;
+                const hasSentenceCounts =
+                  typeof currentChapter?.totalSentences === 'number' && currentChapter.totalSentences > 0;
 
-                  <div className="w-full h-2 bg-studio-800 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-indigo-500 transition-all duration-300"
-                      style={{
-                        width: `${
-                          activeJob.totalChapters > 0
-                            ? Math.round((activeJob.completedChapters / activeJob.totalChapters) * 100)
-                            : 0
-                        }%`,
-                      }}
-                    />
-                  </div>
-
-                  {activeJob.mergedOutputFile && (
-                    <div className="text-xs text-emerald-400">
-                      File gộp hoàn tất: <span className="font-mono">{activeJob.mergedOutputFile}</span>
+                return (
+                  <div className="bg-studio-950 border border-studio-800 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-white">
+                        Tổng: {activeJob.completedChapters}/{activeJob.totalChapters} chương ({overallPct}%)
+                        {failedChapters.length > 0 && (
+                          <span className="ml-2 text-rose-400 font-medium">· {failedChapters.length} lỗi</span>
+                        )}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] font-medium shrink-0 ${
+                          activeJob.status === 'completed'
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : activeJob.status === 'failed'
+                              ? 'bg-rose-500/15 text-rose-400'
+                              : activeJob.status === 'cancelled' || activeJob.status === 'paused'
+                                ? 'bg-amber-500/15 text-amber-400'
+                                : 'bg-indigo-500/15 text-indigo-300'
+                        }`}
+                      >
+                        {activeJob.status}
+                      </span>
                     </div>
-                  )}
 
-                  {activeJob.error && (
-                    <div className="text-xs text-rose-400">{activeJob.error}</div>
-                  )}
+                    <div className="w-full h-2 bg-studio-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-indigo-500 transition-all duration-300"
+                        style={{ width: `${overallPct}%` }}
+                      />
+                    </div>
 
-                  <div className="max-h-36 overflow-y-auto space-y-1 text-[11px]">
-                    {activeJob.chapters.map((c) => (
-                      <div key={c.chapterIndex} className="flex items-center justify-between text-slate-400">
-                        <span className="truncate pr-2">
-                          #{c.chapterIndex} {c.title}
-                        </span>
-                        <span className="shrink-0">
-                          {c.status === 'processing'
-                            ? `Đang chạy (${c.ttsProgress || 0}%)`
-                            : c.status === 'completed'
-                              ? '✓ Xong'
-                              : c.status === 'skipped'
-                                ? '↷ Bỏ qua'
-                                : c.status === 'failed'
-                                  ? `✕ Lỗi: ${c.error || ''}`
-                                  : c.status}
-                        </span>
+                    {currentChapter && currentChapter.status === 'processing' && (
+                      <div className="pt-1 space-y-1.5 border-t border-studio-800/70">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-300 truncate">
+                            Đang đọc: {currentChapter.title}
+                          </span>
+                          <span className="text-amber-300 font-semibold font-mono shrink-0">
+                            {chapterPct}%
+                            {hasSentenceCounts
+                              ? ` (${currentChapter.currentSentence ?? 0}/${currentChapter.totalSentences} câu)`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 bg-studio-800 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-amber-400 transition-all duration-300"
+                            style={{ width: `${chapterPct}%` }}
+                          />
+                        </div>
                       </div>
-                    ))}
+                    )}
+
+                    {failedChapters.length > 0 && (
+                      <div className="text-[11px] text-rose-400 truncate">
+                        Lỗi gần nhất ({failedChapters[failedChapters.length - 1].title}):{' '}
+                        {failedChapters[failedChapters.length - 1].error || 'Lỗi không xác định'}
+                      </div>
+                    )}
+
+                    {activeJob.mergedOutputFile && (
+                      <div className="text-xs text-emerald-400">
+                        File gộp hoàn tất: <span className="font-mono">{activeJob.mergedOutputFile}</span>
+                      </div>
+                    )}
+
+                    {(activeJob.pauseReason || activeJob.error) && (
+                      <div
+                        className={`text-xs ${
+                          activeJob.status === 'paused' ? 'text-amber-300' : 'text-rose-400'
+                        }`}
+                      >
+                        {activeJob.pauseReason || activeJob.error}
+                      </div>
+                    )}
+
+                    {canResume && (
+                      <button
+                        type="button"
+                        onClick={handleResumeUnfinished}
+                        disabled={isStartingExport}
+                        className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+                      >
+                        Tiếp tục các chương chưa xong ({unfinishedChapters.length})
+                      </button>
+                    )}
+
+                    <div className="max-h-36 overflow-y-auto space-y-1 text-[11px]">
+                      {activeJob.chapters.map((c) => (
+                        <div key={c.chapterIndex} className="flex items-center justify-between text-slate-400">
+                          <span className="truncate pr-2">
+                            #{c.chapterIndex} {c.title}
+                          </span>
+                          <span className="shrink-0 font-mono">
+                            {c.status === 'processing'
+                              ? `Đang chạy (${c.ttsProgress || 0}%${
+                                  c.totalSentences && c.totalSentences > 0
+                                    ? ` · ${c.currentSentence || 0}/${c.totalSentences} câu`
+                                    : ''
+                                })`
+                              : c.status === 'completed'
+                                ? '✓ Xong'
+                                : c.status === 'skipped'
+                                  ? '↷ Bỏ qua'
+                                  : c.status === 'failed'
+                                    ? `✕ Lỗi: ${c.error || ''}`
+                                    : c.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           </div>
         </div>

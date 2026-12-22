@@ -30,6 +30,7 @@ export const queryKeys = {
   },
   tools: {
     projectScenes: (projectId?: string | null) => ['tools', 'projectScenes', projectId || ''] as const,
+    lamaStatus: ['tools', 'lama-status'] as const,
   },
   projectTypes: {
     all: ['projectTypes'] as const,

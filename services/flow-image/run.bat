@@ -21,7 +21,10 @@ if exist "venv\Scripts\python.exe" (
     )
 )
 
-if "%FLOW_PORT%"=="" set "FLOW_PORT=8001"
+if "%FLOW_PORT%"=="" (
+    for /f "delims=" %%p in ('%PY_CMD% -c "import json,pathlib; p=pathlib.Path(r'..\..\ports.json'); print(json.loads(p.read_text(encoding='utf-8')).get('flowImage',{}).get('profile1',8201) if p.exists() else 8201)"') do set "FLOW_PORT=%%p"
+)
+if "%FLOW_PORT%"=="" set "FLOW_PORT=8201"
 %PY_CMD% -m uvicorn app.main:app --host 127.0.0.1 --port %FLOW_PORT%
 if %ERRORLEVEL% neq 0 (
     if "%1"=="" (

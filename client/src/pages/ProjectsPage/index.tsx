@@ -207,7 +207,7 @@ export const ProjectsPage: React.FC = () => {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="w-full max-w-[1680px] mx-auto px-5 py-4 space-y-4">
       <ProjectListView
         projects={projects}
         filteredProjects={filteredProjects}

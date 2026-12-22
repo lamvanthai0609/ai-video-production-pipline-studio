@@ -2,12 +2,18 @@ import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
 import { removeLogoWithFfmpeg } from './ffmpegService.js';
+import { inpaintRegionWithLama, isLamaModelAvailable } from './lamaInpaintService.js';
 
 // Cap libvips memory/file cache to prevent RAM bloat and Windows file-descriptor locks during large batches
 sharp.cache({ memory: 50, files: 0, items: 50 });
 
 export type WatermarkMode = 'auto' | 'gemini-sparkle' | 'flow-ai' | 'custom';
-export type WatermarkAlgorithm = 'auto' | 'reverse-alpha' | 'smart-inpaint' | 'ffmpeg-delogo';
+export type WatermarkAlgorithm =
+  | 'auto'
+  | 'lama-inpaint'
+  | 'reverse-alpha'
+  | 'smart-inpaint'
+  | 'ffmpeg-delogo';
 
 export interface ICustomBoxPercent {
   x: number; // 0..100
@@ -24,7 +30,12 @@ export interface IDetectedWatermarkRegion {
   imageWidth: number;
   imageHeight: number;
   detectedType: 'gemini-sparkle' | 'flow-ai' | 'custom';
-  algorithmUsed: 'exact-reverse-alpha' | 'reverse-alpha' | 'smart-inpaint' | 'ffmpeg-delogo';
+  algorithmUsed:
+    | 'exact-reverse-alpha'
+    | 'lama-inpaint'
+    | 'reverse-alpha'
+    | 'smart-inpaint'
+    | 'ffmpeg-delogo';
   detectionSource: 'batch-consensus' | 'template-ncc' | 'custom-box';
   confidence?: number;
   hasExactAlphaMap?: boolean;
@@ -79,6 +90,19 @@ export interface IBatchWatermarkItemResult {
   error?: string;
 }
 
+export interface IBatchWatermarkProgressEvent {
+  phase: 'analyzing' | 'processing';
+  completed: number;
+  total: number;
+  percent: number;
+  processedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  currentFileName?: string;
+  message?: string;
+  lastItem?: IBatchWatermarkItemResult;
+}
+
 export interface IBatchWatermarkRemovalParams {
   filePaths: string[];
   outputMode: 'output-folder' | 'overwrite-project';
@@ -86,6 +110,8 @@ export interface IBatchWatermarkRemovalParams {
   projectFolderPath?: string;
   createBackup?: boolean;
   options: IWatermarkRemovalOptions;
+  onProgress?: (event: IBatchWatermarkProgressEvent) => void;
+  signal?: AbortSignal;
 }
 
 export interface IBatchWatermarkRemovalResult {
@@ -93,6 +119,7 @@ export interface IBatchWatermarkRemovalResult {
   processedCount: number;
   skippedCount: number;
   failedCount: number;
+  cancelled?: boolean;
   outputFolder: string;
   backupFolder?: string;
   consensusRegions?: IDetectedWatermarkRegion[];
@@ -185,10 +212,13 @@ function medianOfSorted(sorted: number[]): number {
 function resolveAlgorithm(
   requested: WatermarkAlgorithm,
   _detectedType: 'gemini-sparkle' | 'flow-ai' | 'custom'
-): 'reverse-alpha' | 'smart-inpaint' | 'ffmpeg-delogo' {
+): 'lama-inpaint' | 'reverse-alpha' | 'smart-inpaint' | 'ffmpeg-delogo' {
+  if (requested === 'lama-inpaint') {
+    return isLamaModelAvailable() ? 'lama-inpaint' : 'smart-inpaint';
+  }
   if (requested !== 'auto') return requested;
-  // Smart harmonic inpaint + local grain transfer avoids JPEG outline artifacts across both Gemini & Flow AI
-  return 'smart-inpaint';
+  // Prefer local LaMa ONNX (Photoshop Content-Aware quality) when model is available; fallback to smart-inpaint
+  return isLamaModelAvailable() ? 'lama-inpaint' : 'smart-inpaint';
 }
 
 function getDefaultPadding(
@@ -2283,6 +2313,17 @@ export async function removeWatermarkFromImage(
 
     if (region.algorithmUsed === 'exact-reverse-alpha' && exactAlphaMap) {
       applyExactAlphaMap(raw, exactAlphaMap);
+    } else if (region.algorithmUsed === 'lama-inpaint') {
+      try {
+        await inpaintRegionWithLama(raw, region);
+      } catch (lamaErr: any) {
+        console.warn(
+          '[LaMa ONNX] Inpaint failed, falling back to smart-inpaint:',
+          lamaErr?.message || lamaErr
+        );
+        region.algorithmUsed = 'smart-inpaint';
+        applySmartInpaint(raw, region, options.grainStrength ?? 0.75);
+      }
     } else if (region.algorithmUsed === 'reverse-alpha') {
       applyReverseAlphaSparkle(raw, region);
     } else {
@@ -2323,9 +2364,20 @@ function isPathInsideDir(targetPath: string, parentDir: string): boolean {
 export async function batchRemoveWatermarks(
   params: IBatchWatermarkRemovalParams
 ): Promise<IBatchWatermarkRemovalResult> {
-  const { filePaths, outputMode, outputDir, projectFolderPath, createBackup = true, options } = params;
+  const {
+    filePaths,
+    outputMode,
+    outputDir,
+    projectFolderPath,
+    createBackup = true,
+    options,
+    onProgress,
+    signal,
+  } = params;
 
+  const total = filePaths.length;
   const results: IBatchWatermarkItemResult[] = [];
+  let completedCount = 0;
   let processedCount = 0;
   let skippedCount = 0;
   let failedCount = 0;
@@ -2357,8 +2409,20 @@ export async function batchRemoveWatermarks(
   const consensusRegions: IDetectedWatermarkRegion[] = [];
 
   if (options.mode !== 'custom' && !options.lockedRegion) {
+    onProgress?.({
+      phase: 'analyzing',
+      completed: 0,
+      total,
+      percent: 0,
+      processedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      message: `Đang phân tích vị trí logo chung (${total} ảnh)...`,
+    });
+
     const groups = new Map<string, { width: number; height: number; paths: string[] }>();
     for (const fp of filePaths) {
+      if (signal?.aborted) break;
       if (!fs.existsSync(fp)) continue;
       const dims = await getEffectiveDimensions(fp);
       if (!dims) continue;
@@ -2373,6 +2437,7 @@ export async function batchRemoveWatermarks(
     }
 
     for (const [key, g] of groups.entries()) {
+      if (signal?.aborted) break;
       if (g.paths.length >= 3) {
         const consensus = await getOrComputeConsensusForGroup(
           g.paths,
@@ -2393,22 +2458,52 @@ export async function batchRemoveWatermarks(
     }
   }
 
-  const orderedResults: IBatchWatermarkItemResult[] = new Array(filePaths.length);
+  const orderedResults: Array<IBatchWatermarkItemResult | undefined> = new Array(total);
   const BATCH_CONCURRENCY = 3;
   let nextIdx = 0;
+
+  const emitItemProgress = (fileName: string, lastItem: IBatchWatermarkItemResult) => {
+    completedCount++;
+    onProgress?.({
+      phase: 'processing',
+      completed: completedCount,
+      total,
+      percent: total > 0 ? Math.min(100, Math.round((completedCount / total) * 100)) : 100,
+      processedCount,
+      skippedCount,
+      failedCount,
+      currentFileName: fileName,
+      lastItem,
+    });
+  };
+
+  if (!signal?.aborted) {
+    onProgress?.({
+      phase: 'processing',
+      completed: 0,
+      total,
+      percent: 0,
+      processedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      message: `Bắt đầu xóa logo (${total} ảnh)...`,
+    });
+  }
 
   const processOne = async (idx: number): Promise<void> => {
     const inputPath = filePaths[idx];
     const fileName = path.basename(inputPath);
     if (!fs.existsSync(inputPath)) {
       failedCount++;
-      orderedResults[idx] = {
+      const item: IBatchWatermarkItemResult = {
         inputPath,
         fileName,
         success: false,
         processingMs: 0,
         error: 'File không tồn tại',
       };
+      orderedResults[idx] = item;
+      emitItemProgress(fileName, item);
       return;
     }
 
@@ -2416,13 +2511,15 @@ export async function batchRemoveWatermarks(
       const scenesDir = path.join(projectFolderPath, 'scenes');
       if (!isPathInsideDir(inputPath, scenesDir)) {
         failedCount++;
-        orderedResults[idx] = {
+        const item: IBatchWatermarkItemResult = {
           inputPath,
           fileName,
           success: false,
           processingMs: 0,
           error: 'Đường dẫn ảnh nằm ngoài thư mục scenes/ của dự án.',
         };
+        orderedResults[idx] = item;
+        emitItemProgress(fileName, item);
         return;
       }
 
@@ -2448,13 +2545,14 @@ export async function batchRemoveWatermarks(
       exactAlphaMap,
     });
 
+    let item: IBatchWatermarkItemResult;
     if (itemRes.success) {
       if (itemRes.skipped) {
         skippedCount++;
       } else {
         processedCount++;
       }
-      orderedResults[idx] = {
+      item = {
         inputPath,
         outputPath: itemRes.outputPath,
         fileName,
@@ -2467,7 +2565,7 @@ export async function batchRemoveWatermarks(
       };
     } else {
       failedCount++;
-      orderedResults[idx] = {
+      item = {
         inputPath,
         fileName,
         success: false,
@@ -2476,25 +2574,36 @@ export async function batchRemoveWatermarks(
         error: itemRes.error,
       };
     }
+    orderedResults[idx] = item;
+    emitItemProgress(fileName, item);
   };
 
-  const workerCount = Math.max(1, Math.min(BATCH_CONCURRENCY, filePaths.length));
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (true) {
-        const idx = nextIdx++;
-        if (idx >= filePaths.length) break;
-        await processOne(idx);
-      }
-    })
-  );
-  results.push(...orderedResults);
+  if (!signal?.aborted) {
+    const workerCount = Math.max(1, Math.min(BATCH_CONCURRENCY, total));
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (true) {
+          if (signal?.aborted) break;
+          const idx = nextIdx++;
+          if (idx >= total) break;
+          await processOne(idx);
+        }
+      })
+    );
+  }
+
+  for (const item of orderedResults) {
+    if (item) {
+      results.push(item);
+    }
+  }
 
   return {
     success: failedCount === 0 && (processedCount > 0 || skippedCount > 0),
     processedCount,
     skippedCount,
     failedCount,
+    cancelled: Boolean(signal?.aborted),
     outputFolder: resolvedOutputFolder,
     backupFolder,
     consensusRegions: consensusRegions.length > 0 ? consensusRegions : undefined,

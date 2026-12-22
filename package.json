@@ -42,6 +42,10 @@
       {
         "from": ".env",
         "to": ".env"
+      },
+      {
+        "from": "ports.json",
+        "to": "ports.json"
       }
     ],
     "win": {

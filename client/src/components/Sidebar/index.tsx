@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ISystemStatus } from '../../lib/interface/index.js';
 import { useTTSStatusQuery } from '../../lib/hook/queries/index.js';
+import { APP_PORTS } from '../../lib/config/ports.js';
 
 interface SidebarProps {
   currentTab?: 'prompts' | 'chat' | 'pipeline' | 'tools';
@@ -424,7 +425,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={handleOpenSettings}
               title={
                 ttsStatus?.online
-                  ? `TTS Coqui Online (Port 8000) - GPU: ${ttsStatus.gpu?.device_name || 'CPU Mode'}`
+                  ? `TTS Coqui Online (Port ${ttsStatus.port || APP_PORTS.tts}) - GPU: ${ttsStatus.gpu?.device_name || 'CPU Mode'}`
                   : 'TTS Microservice Đang Tắt - Bấm để mở Cài Đặt & Khởi Động'
               }
               className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
@@ -447,7 +448,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }`}
             />
             <span
-              title={ttsStatus?.online ? 'TTS Online (:8000)' : 'TTS Offline'}
+              title={ttsStatus?.online ? `TTS Online (:${ttsStatus.port || APP_PORTS.tts})` : 'TTS Offline'}
               className={`w-2.5 h-2.5 rounded-full ${
                 ttsStatus?.online ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
               }`}

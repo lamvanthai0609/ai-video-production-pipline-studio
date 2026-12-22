@@ -58,9 +58,9 @@ def get_models():
 
 
 @app.get("/api/models/{model_name:path}/speakers", summary="Lấy danh sách giọng đọc theo mô hình")
-def get_model_speakers(model_name: str):
+def get_model_speakers(model_name: str, refresh: bool = False):
     try:
-        speakers = engine.get_speakers(model_name)
+        speakers = engine.get_speakers(model_name, refresh=refresh)
         return {
             "model": model_name,
             "total": len(speakers),
@@ -68,6 +68,12 @@ def get_model_speakers(model_name: str):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Lỗi khi nạp danh sách speakers: {str(e)}")
+
+
+@app.post("/api/models/unload", summary="Giải phóng model đang giữ trên RAM/VRAM")
+def unload_models():
+    engine.unload_other_models(keep_model_name=None)
+    return {"status": "ok", "message": "Đã giải phóng toàn bộ model khỏi RAM/VRAM."}
 
 
 @app.post("/api/synthesize", summary="Gửi yêu cầu tổng hợp âm thanh & SRT (Hỗ trợ Text hoặc File .txt, Chunking)")
@@ -257,7 +263,9 @@ def shutdown():
     """Cho phép Node.js gọi để tắt service giải phóng VRAM GPU khi người dùng tắt TTS."""
     def _kill():
         import time
-        time.sleep(1)
+        time.sleep(0.5)
+        if sys.platform == "win32":
+            os._exit(0)
         os.kill(os.getpid(), signal.SIGTERM)
 
     import threading

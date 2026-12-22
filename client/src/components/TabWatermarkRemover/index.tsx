@@ -20,6 +20,8 @@ import {
   ShieldCheck,
   RefreshCw,
   Crosshair,
+  Cpu,
+  Download,
 } from 'lucide-react';
 import { activeProjectIdAtom } from '../../atoms/index.js';
 import {
@@ -29,7 +31,9 @@ import {
   IWatermarkCustomBox,
   IWatermarkPreviewResponse,
   IWatermarkBatchResponse,
+  IWatermarkBatchProgress,
 } from '../../lib/interface/index.js';
+import { getBatchWatermarkStreamUrl } from '../../lib/service/api.js';
 import {
   useProjectsQuery,
   useToolProjectScenesQuery,
@@ -39,6 +43,8 @@ import {
   useDetectBatchWatermarkMutation,
   useBatchRemoveWatermarkMutation,
   useOpenToolsOutputFolderMutation,
+  useLamaModelStatusQuery,
+  useDownloadLamaModelMutation,
 } from '../../lib/hook/queries/index.js';
 
 type SourceType = 'project' | 'upload' | 'folder';
@@ -64,6 +70,7 @@ export const TabWatermarkRemover = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const originalOverlayRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<{ xPct: number; yPct: number } | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
 
   // 2. useState
   const [searchParams] = useSearchParams();
@@ -96,6 +103,8 @@ export const TabWatermarkRemover = ({
   const [cacheBuster, setCacheBuster] = useState<number>(() => Date.now());
   const [previewResult, setPreviewResult] = useState<IWatermarkPreviewResponse | null>(null);
   const [batchResult, setBatchResult] = useState<IWatermarkBatchResponse | null>(null);
+  const [isBatchRunning, setIsBatchRunning] = useState<boolean>(false);
+  const [batchProgress, setBatchProgress] = useState<IWatermarkBatchProgress | null>(null);
   const [consensusNotice, setConsensusNotice] = useState<{
     detected: boolean;
     message: string;
@@ -115,6 +124,7 @@ export const TabWatermarkRemover = ({
     isLoading: isLoadingScenes,
     refetch: refetchProjectScenes,
   } = useToolProjectScenesQuery(sourceType === 'project' ? selectedProjectId : null);
+  const { data: lamaStatus, refetch: refetchLamaStatus } = useLamaModelStatusQuery();
 
   const uploadMutation = useUploadToolImagesMutation();
   const scanFolderMutation = useScanFolderMutation();
@@ -122,6 +132,7 @@ export const TabWatermarkRemover = ({
   const detectBatchMutation = useDetectBatchWatermarkMutation();
   const batchMutation = useBatchRemoveWatermarkMutation();
   const openOutputFolderMutation = useOpenToolsOutputFolderMutation();
+  const downloadLamaMutation = useDownloadLamaModelMutation();
 
   // 4. useMemo
   const images = useMemo<IToolImageItem[]>(() => {
@@ -142,7 +153,9 @@ export const TabWatermarkRemover = ({
     scanFolderMutation.isPending ||
     previewMutation.isPending ||
     detectBatchMutation.isPending ||
-    batchMutation.isPending;
+    batchMutation.isPending ||
+    isBatchRunning ||
+    downloadLamaMutation.isPending;
 
   // 5. useCallback
   const handleRunPreview = useCallback(
@@ -163,8 +176,11 @@ export const TabWatermarkRemover = ({
           grainStrength: grainStrengthPercent / 100,
           contextFilePaths,
         });
-        setPreviewResult(res);
+          setPreviewResult(res);
         setCacheBuster(Date.now());
+        if (res.region?.algorithmUsed === 'lama-inpaint') {
+          void refetchLamaStatus();
+        }
       } catch (err: any) {
         setErrorMessage(err?.response?.data?.error || err?.message || 'Lỗi khi xem trước xóa logo');
       }
@@ -178,6 +194,7 @@ export const TabWatermarkRemover = ({
       paddingPx,
       grainStrengthPercent,
       previewMutation,
+      refetchLamaStatus,
     ]
   );
 
@@ -275,6 +292,9 @@ export const TabWatermarkRemover = ({
             });
             setPreviewResult(previewRes);
             setCacheBuster(Date.now());
+            if (previewRes.region?.algorithmUsed === 'lama-inpaint') {
+              void refetchLamaStatus();
+            }
           }
         } else {
           // Opaque badge (e.g. Flow AI): lock exact custom bounding box
@@ -293,6 +313,9 @@ export const TabWatermarkRemover = ({
             });
             setPreviewResult(previewRes);
             setCacheBuster(Date.now());
+            if (previewRes.region?.algorithmUsed === 'lama-inpaint') {
+              void refetchLamaStatus();
+            }
           }
         }
       }
@@ -311,6 +334,7 @@ export const TabWatermarkRemover = ({
     activeImage?.filePath,
     detectBatchMutation,
     previewMutation,
+    refetchLamaStatus,
   ]);
 
   const handleToggleSelectAll = useCallback(() => {
@@ -327,44 +351,156 @@ export const TabWatermarkRemover = ({
     );
   }, []);
 
+  const handleStopBatch = useCallback(() => {
+    if (batchAbortRef.current) {
+      batchAbortRef.current.abort();
+      batchAbortRef.current = null;
+    }
+  }, []);
+
   const handleBatchProcess = useCallback(async () => {
     if (selectedPaths.length === 0) {
       setErrorMessage('Vui lòng chọn ít nhất 1 ảnh để xóa logo');
       return;
     }
+    if (isBatchRunning) return;
+
+    const total = selectedPaths.length;
+    const startedAt = Date.now();
+    const resolvedOutputMode =
+      sourceType === 'project' && outputMode === 'overwrite-project'
+        ? 'overwrite-project'
+        : 'output-folder';
 
     setErrorMessage(null);
     setBatchResult(null);
+    setIsBatchRunning(true);
+    setBatchProgress({
+      phase: 'analyzing',
+      completed: 0,
+      total,
+      percent: 0,
+      processedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      message: `Đang chuẩn bị (${total} ảnh)...`,
+      startedAt,
+    });
+
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
 
     try {
-      const resolvedOutputMode =
-        sourceType === 'project' && outputMode === 'overwrite-project'
-          ? 'overwrite-project'
-          : 'output-folder';
-
-      const res = await batchMutation.mutateAsync({
-        filePaths: selectedPaths,
-        projectId: sourceType === 'project' ? selectedProjectId : undefined,
-        outputMode: resolvedOutputMode,
-        createBackup,
-        mode,
-        algorithm,
-        customBox: mode === 'custom' ? customBox : undefined,
-        paddingPx,
-        grainStrength: grainStrengthPercent / 100,
+      const response = await fetch(getBatchWatermarkStreamUrl(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filePaths: selectedPaths,
+          projectId: sourceType === 'project' ? selectedProjectId : undefined,
+          outputMode: resolvedOutputMode,
+          createBackup,
+          mode,
+          algorithm,
+          customBox: mode === 'custom' ? customBox : undefined,
+          paddingPx,
+          grainStrength: grainStrengthPercent / 100,
+        }),
+        signal: controller.signal,
       });
 
-      setBatchResult(res);
-      setCacheBuster(Date.now());
-      if (resolvedOutputMode === 'overwrite-project') {
-        await refetchProjectScenes();
-        onBatchCompleted?.();
+      if (!response.ok || !response.body) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${response.status}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let finalResult: IWatermarkBatchResponse | null = null;
+      let streamError: string | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+
+        for (const part of parts) {
+          const line = part.trim();
+          if (!line.startsWith('data:')) continue;
+          try {
+            const evt = JSON.parse(line.slice(5).trim());
+            if (evt.type === 'start') {
+              setBatchProgress((prev) => ({
+                phase: 'analyzing',
+                completed: 0,
+                total: evt.total ?? total,
+                percent: 0,
+                processedCount: 0,
+                skippedCount: 0,
+                failedCount: 0,
+                message: evt.message || `Bắt đầu xử lý ${evt.total ?? total} ảnh...`,
+                startedAt: prev?.startedAt ?? startedAt,
+              }));
+            } else if (evt.type === 'progress') {
+              setBatchProgress((prev) => ({
+                phase: evt.phase === 'analyzing' ? 'analyzing' : 'processing',
+                completed: evt.completed ?? 0,
+                total: evt.total ?? total,
+                percent: evt.percent ?? 0,
+                processedCount: evt.processedCount ?? 0,
+                skippedCount: evt.skippedCount ?? 0,
+                failedCount: evt.failedCount ?? 0,
+                currentFileName: evt.currentFileName,
+                message: evt.message,
+                startedAt: prev?.startedAt ?? startedAt,
+              }));
+            } else if (evt.type === 'complete' && evt.result) {
+              finalResult = evt.result as IWatermarkBatchResponse;
+            } else if (evt.type === 'error') {
+              streamError = evt.error || 'Lỗi xử lý hàng loạt';
+            }
+          } catch {
+            // Ignore malformed SSE frame
+          }
+        }
+      }
+
+      if (streamError) {
+        throw new Error(streamError);
+      }
+
+      if (finalResult) {
+        setBatchResult(finalResult);
+        setCacheBuster(Date.now());
+        if (algorithm === 'auto' || algorithm === 'lama-inpaint') {
+          void refetchLamaStatus();
+        }
+        if (resolvedOutputMode === 'overwrite-project') {
+          await refetchProjectScenes();
+          onBatchCompleted?.();
+        }
       }
     } catch (err: any) {
-      setErrorMessage(err?.response?.data?.error || err?.message || 'Lỗi xử lý hàng loạt');
+      if (err?.name === 'AbortError') {
+        setErrorMessage('Đã dừng tiến trình xóa logo hàng loạt.');
+        setCacheBuster(Date.now());
+        if (resolvedOutputMode === 'overwrite-project') {
+          await refetchProjectScenes();
+          onBatchCompleted?.();
+        }
+      } else {
+        setErrorMessage(err?.message || 'Lỗi xử lý hàng loạt');
+      }
+    } finally {
+      batchAbortRef.current = null;
+      setIsBatchRunning(false);
+      setBatchProgress(null);
     }
   }, [
     selectedPaths,
+    isBatchRunning,
     sourceType,
     outputMode,
     selectedProjectId,
@@ -374,7 +510,7 @@ export const TabWatermarkRemover = ({
     customBox,
     paddingPx,
     grainStrengthPercent,
-    batchMutation,
+    refetchLamaStatus,
     refetchProjectScenes,
     onBatchCompleted,
   ]);
@@ -458,7 +594,24 @@ export const TabWatermarkRemover = ({
     }
   }, [mode, zoomCorner]);
 
+  useEffect(() => {
+    return () => {
+      batchAbortRef.current?.abort();
+    };
+  }, []);
+
   // 7. UI return
+  const etaSeconds =
+    batchProgress && batchProgress.phase === 'processing' && batchProgress.completed >= 2 && batchProgress.completed < batchProgress.total
+      ? Math.max(
+          1,
+          Math.round(
+            (((Date.now() - batchProgress.startedAt) / batchProgress.completed) *
+              (batchProgress.total - batchProgress.completed)) /
+              1000
+          )
+        )
+      : null;
   const detectedRegion = previewResult?.region;
   const detectedRegionPct = detectedRegion
     ? {
@@ -470,7 +623,13 @@ export const TabWatermarkRemover = ({
     : null;
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in duration-200">
+    <div
+      className={
+        embedded
+          ? 'h-full min-h-0 flex flex-col animate-in fade-in duration-200'
+          : 'max-w-[1520px] mx-auto space-y-5 animate-in fade-in duration-200'
+      }
+    >
       {/* Header Banner */}
       {!embedded && (
         <div className="p-5 rounded-2xl bg-studio-900 border border-studio-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -493,23 +652,45 @@ export const TabWatermarkRemover = ({
         </div>
       )}
 
-      {/* Main Layout Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Source & Settings */}
-        <div className="lg:col-span-4 min-w-0 space-y-5">
-          {/* Step 1: Image Source */}
-          <div className="p-5 rounded-2xl bg-studio-900 border border-studio-800 space-y-4 min-w-0">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-              <Layers className="w-4 h-4 text-indigo-400" />
-              <span>1. Nguồn ảnh đầu vào</span>
-            </h3>
+      {/* Main Balanced Studio Grid (Option 1) */}
+      <div className={`grid grid-cols-1 lg:grid-cols-12 gap-4 ${embedded ? 'flex-1 min-h-0' : ''}`}>
+        {/* Left Column: Full-height Image List (Step 1) */}
+        <div className="lg:col-span-3 min-w-0 flex flex-col min-h-0">
+          <div
+            className={`p-4 rounded-2xl bg-studio-900 border border-studio-800 flex flex-col gap-3 min-w-0 ${
+              embedded ? 'h-full min-h-0' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2 truncate">
+                <Layers className="w-4 h-4 text-indigo-400 shrink-0" />
+                <span className="truncate">1. Nguồn ảnh đầu vào</span>
+              </h3>
+              {sourceType === 'project' && embedded && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <code className="px-1.5 py-0.5 rounded bg-studio-950 border border-studio-800 text-[10px] text-indigo-300 font-mono">
+                    scenes/
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => refetchProjectScenes()}
+                    disabled={isLoadingScenes}
+                    title="Làm mới danh sách ảnh"
+                    aria-label="Làm mới danh sách ảnh"
+                    className="p-1.5 rounded-lg bg-studio-800 hover:bg-studio-700 text-slate-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingScenes ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              )}
+            </div>
 
             {!embedded && (
-              <div className="grid grid-cols-3 gap-1.5 bg-studio-950 p-1 rounded-xl border border-studio-800">
+              <div className="grid grid-cols-3 gap-1.5 bg-studio-950 p-1 rounded-xl border border-studio-800 shrink-0">
                 <button
                   type="button"
                   onClick={() => setSourceType('project')}
-                  className={`px-2.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+                  className={`px-2 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     sourceType === 'project'
                       ? 'bg-indigo-600 text-white shadow-sm'
                       : 'text-slate-400 hover:text-white'
@@ -523,7 +704,7 @@ export const TabWatermarkRemover = ({
                     setSourceType('upload');
                     setOutputMode('output-folder');
                   }}
-                  className={`px-2.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+                  className={`px-2 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     sourceType === 'upload'
                       ? 'bg-indigo-600 text-white shadow-sm'
                       : 'text-slate-400 hover:text-white'
@@ -537,7 +718,7 @@ export const TabWatermarkRemover = ({
                     setSourceType('folder');
                     setOutputMode('output-folder');
                   }}
-                  className={`px-2.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+                  className={`px-2 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     sourceType === 'folder'
                       ? 'bg-indigo-600 text-white shadow-sm'
                       : 'text-slate-400 hover:text-white'
@@ -548,25 +729,8 @@ export const TabWatermarkRemover = ({
               </div>
             )}
 
-            {sourceType === 'project' && embedded && (
-              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-studio-950 border border-studio-800 min-w-0">
-                <span className="text-xs text-slate-300 truncate">
-                  Folder <code className="text-indigo-300 font-mono">scenes/</code> dự án hiện tại
-                </span>
-                <button
-                  type="button"
-                  onClick={() => refetchProjectScenes()}
-                  disabled={isLoadingScenes}
-                  title="Làm mới danh sách ảnh"
-                  className="p-1.5 rounded-lg bg-studio-800 hover:bg-studio-700 text-slate-300 shrink-0"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingScenes ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-            )}
-
             {sourceType === 'project' && !embedded && (
-              <div className="space-y-2.5 min-w-0">
+              <div className="space-y-2 min-w-0 shrink-0">
                 <label className="text-xs text-slate-400 block">Chọn dự án (quét folder scenes/):</label>
                 <div className="flex items-center gap-2 min-w-0">
                   <select
@@ -574,7 +738,7 @@ export const TabWatermarkRemover = ({
                     onChange={(e) => setSelectedProjectId(e.target.value)}
                     disabled={isLoadingProjects}
                     title={projects.find((p) => p._id === selectedProjectId)?.title}
-                    className="flex-1 min-w-0 w-full max-w-full truncate px-3 py-2 rounded-xl bg-studio-950 border border-studio-700 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    className="flex-1 min-w-0 w-full max-w-full truncate px-3 py-2 rounded-xl bg-studio-950 border border-studio-700 text-xs text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
                   >
                     {projects.map((p) => (
                       <option key={p._id} value={p._id}>
@@ -587,7 +751,8 @@ export const TabWatermarkRemover = ({
                     onClick={() => refetchProjectScenes()}
                     disabled={isLoadingScenes}
                     title="Làm mới danh sách ảnh"
-                    className="p-2 rounded-xl bg-studio-800 hover:bg-studio-700 text-slate-300 shrink-0"
+                    aria-label="Làm mới danh sách ảnh"
+                    className="p-2 rounded-xl bg-studio-800 hover:bg-studio-700 text-slate-300 shrink-0 cursor-pointer"
                   >
                     <RefreshCw className={`w-4 h-4 ${isLoadingScenes ? 'animate-spin' : ''}`} />
                   </button>
@@ -596,7 +761,7 @@ export const TabWatermarkRemover = ({
             )}
 
             {sourceType === 'upload' && (
-              <div className="space-y-2">
+              <div className="space-y-2 shrink-0">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -609,7 +774,7 @@ export const TabWatermarkRemover = ({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploadMutation.isPending}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-indigo-500/40 bg-indigo-500/5 hover:bg-indigo-500/10 text-xs font-semibold text-indigo-300 transition-colors"
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-dashed border-indigo-500/40 bg-indigo-500/5 hover:bg-indigo-500/10 text-xs font-semibold text-indigo-300 transition-colors cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
                   <span>
@@ -620,7 +785,7 @@ export const TabWatermarkRemover = ({
             )}
 
             {sourceType === 'folder' && (
-              <div className="space-y-2">
+              <div className="space-y-2 shrink-0">
                 <label className="text-xs text-slate-400 block">Đường dẫn thư mục ảnh trên máy:</label>
                 <div className="flex items-center gap-2">
                   <input
@@ -628,13 +793,13 @@ export const TabWatermarkRemover = ({
                     value={folderPathInput}
                     onChange={(e) => setFolderPathInput(e.target.value)}
                     placeholder="Ví dụ: D:\AI_Projects\demo\scenes"
-                    className="flex-1 px-3 py-2 rounded-xl bg-studio-950 border border-studio-700 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-studio-950 border border-studio-700 text-xs text-white focus:outline-none focus:border-indigo-500"
                   />
                   <button
                     type="button"
                     onClick={handleScanFolder}
                     disabled={scanFolderMutation.isPending}
-                    className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shrink-0 flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shrink-0 flex items-center gap-1.5 cursor-pointer"
                   >
                     <Folder className="w-3.5 h-3.5" />
                     <span>Quét</span>
@@ -644,27 +809,27 @@ export const TabWatermarkRemover = ({
             )}
 
             {/* Image list counter & select all */}
-            <div className="pt-2 border-t border-studio-800 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">
-                  Tìm thấy <strong className="text-white">{images.length}</strong> ảnh (đã chọn{' '}
+            <div className="flex-1 min-h-0 flex flex-col pt-2 border-t border-studio-800 gap-2">
+              <div className="flex items-center justify-between gap-2 text-xs shrink-0">
+                <span className="text-slate-400 truncate">
+                  Tìm thấy <strong className="text-white">{images.length}</strong> (chọn{' '}
                   <strong className="text-indigo-400">{selectedPaths.length}</strong>)
                 </span>
                 {images.length > 0 && (
                   <button
                     type="button"
                     onClick={handleToggleSelectAll}
-                    className="text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1"
+                    className="text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {selectedPaths.length === images.length ? (
                       <>
                         <CheckSquare className="w-3.5 h-3.5" />
-                        <span>Bỏ chọn tất cả</span>
+                        <span>Bỏ chọn</span>
                       </>
                     ) : (
                       <>
                         <Square className="w-3.5 h-3.5" />
-                        <span>Chọn tất cả</span>
+                        <span>Chọn hết</span>
                       </>
                     )}
                   </button>
@@ -672,7 +837,11 @@ export const TabWatermarkRemover = ({
               </div>
 
               {images.length > 0 && (
-                <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                <div
+                  className={`overflow-y-auto space-y-1.5 pr-1 ${
+                    embedded ? 'flex-1 min-h-0' : 'max-h-[560px]'
+                  }`}
+                >
                   {images.map((img) => {
                     const isChecked = selectedPathSet.has(img.filePath);
                     const isActive = activeImage?.filePath === img.filePath;
@@ -683,7 +852,7 @@ export const TabWatermarkRemover = ({
                           setActiveImagePath(img.filePath);
                           setPreviewResult(null);
                         }}
-                        className={`flex items-center gap-2.5 p-2 rounded-xl border cursor-pointer transition-all ${
+                        className={`flex items-center gap-2.5 p-2 rounded-xl border cursor-pointer transition-colors ${
                           isActive
                             ? 'bg-indigo-600/15 border-indigo-500/40'
                             : 'bg-studio-950/70 border-studio-800 hover:border-studio-700'
@@ -697,7 +866,8 @@ export const TabWatermarkRemover = ({
                             handleTogglePath(img.filePath);
                           }}
                           onClick={(e) => e.stopPropagation()}
-                          className="rounded text-indigo-600 focus:ring-0 cursor-pointer"
+                          aria-label={`Chọn ${img.originalName || img.fileName}`}
+                          className="rounded text-indigo-600 focus:ring-0 cursor-pointer shrink-0"
                         />
                         <img
                           src={`${img.previewUrl}&t=${cacheBuster}`}
@@ -714,270 +884,36 @@ export const TabWatermarkRemover = ({
               )}
             </div>
           </div>
-
-          {/* Step 2: Algorithm Settings */}
-          <div className="p-5 rounded-2xl bg-studio-900 border border-studio-800 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-indigo-400" />
-              <span>2. Chế độ &amp; Thuật toán xóa</span>
-            </h3>
-
-            <div className="space-y-3">
-              {images.length >= 2 && (
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={handleDetectBatchConsensus}
-                    disabled={isBusy}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold transition-colors disabled:opacity-50"
-                  >
-                    <Crosshair className="w-4 h-4 shrink-0" />
-                    <span>
-                      {detectBatchMutation.isPending
-                        ? 'Đang phân tích mẫu cả bộ ảnh...'
-                        : `Tự dò & khóa vị trí từ cả bộ ảnh (${images.length} ảnh)`}
-                    </span>
-                  </button>
-
-                  {consensusNotice && (
-                    <div
-                      className={`p-2.5 rounded-xl border text-[11px] leading-relaxed ${
-                        consensusNotice.detected
-                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                          : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                      }`}
-                    >
-                      <div className="font-semibold">
-                        {consensusNotice.detected
-                          ? `Đã khóa tự động từ bộ ảnh${
-                              typeof consensusNotice.confidence === 'number'
-                                ? ` (độ tin cậy ${Math.round(consensusNotice.confidence * 100)}%)`
-                                : ''
-                            }`
-                          : 'Chưa khóa được tự động'}
-                      </div>
-                      <div>{consensusNotice.message}</div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Loại logo cần xóa:</label>
-                <select
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value as WatermarkRemovalMode)}
-                  className="w-full px-3 py-2 rounded-xl bg-studio-950 border border-studio-700 text-xs text-white focus:outline-none focus:border-indigo-500"
-                >
-                  <option value="auto">Tự động nhận diện (Gemini + Flow AI)</option>
-                  <option value="gemini-sparkle">Logo Gemini (Ngôi sao 4 cánh bán trong suốt)</option>
-                  <option value="flow-ai">Logo Google Flow (Badge chữ AI)</option>
-                  <option value="custom">Vùng tùy chỉnh (Kéo chọn trên ảnh)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Thuật toán xử lý:</label>
-                <select
-                  value={algorithm}
-                  onChange={(e) => setAlgorithm(e.target.value as WatermarkRemovalAlgorithm)}
-                  className="w-full px-3 py-2 rounded-xl bg-studio-950 border border-studio-700 text-xs text-white focus:outline-none focus:border-indigo-500"
-                >
-                  <option value="auto">Tự động (Exact Alpha cho Gemini / Smart Inpaint cho Flow AI)</option>
-                  <option value="reverse-alpha">Reverse Alpha (Giữ vân nền gốc - cho Gemini)</option>
-                  <option value="smart-inpaint">Smart Inpaint + Grain (Flow AI / Logo to)</option>
-                  <option value="ffmpeg-delogo">FFmpeg Delogo (Nội suy nhanh)</option>
-                </select>
-              </div>
-
-              {mode === 'custom' && (
-                <div className="p-3 rounded-xl bg-studio-950 border border-studio-800 space-y-2">
-                  <div className="text-[11px] font-semibold text-amber-400">
-                    Kéo chuột trực tiếp trên ảnh gốc bên phải hoặc chọn preset:
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {CUSTOM_PRESETS.map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => setCustomBox(preset.box)}
-                        className="px-2 py-1 rounded-lg bg-studio-800 hover:bg-studio-700 text-[11px] text-slate-200 transition-colors"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-400">
-                    Box: x={customBox.x}%, y={customBox.y}%, w={customBox.width}%, h={customBox.height}%
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <div className="flex justify-between text-xs mb-1">
-                  <span className="text-slate-400">Mở rộng viền vùng xóa (Padding):</span>
-                  <span className="text-indigo-400 font-mono">{paddingPx} px</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={16}
-                  step={1}
-                  value={paddingPx}
-                  onChange={(e) => setPaddingPx(Number(e.target.value))}
-                  className="w-full accent-indigo-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs mb-1">
-                  <span className="text-slate-400">Độ khớp vân giấy / nhiễu nền (Grain):</span>
-                  <span className="text-indigo-400 font-mono">{grainStrengthPercent}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={grainStrengthPercent}
-                  onChange={(e) => setGrainStrengthPercent(Number(e.target.value))}
-                  className="w-full accent-indigo-500"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Step 3: Batch Output */}
-          <div className="p-5 rounded-2xl bg-studio-900 border border-studio-800 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-400" />
-              <span>3. Xuất kết quả hàng loạt</span>
-            </h3>
-
-            <div className="space-y-2 text-xs">
-              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-studio-950 border border-studio-800 cursor-pointer">
-                <input
-                  type="radio"
-                  name="wmOutputMode"
-                  checked={outputMode === 'output-folder'}
-                  onChange={() => setOutputMode('output-folder')}
-                  className="mt-0.5 text-indigo-600"
-                />
-                <div>
-                  <div className="font-semibold text-white">Lưu ra thư mục Output riêng</div>
-                  <div className="text-[11px] text-slate-400">
-                    An toàn, giữ nguyên toàn bộ ảnh gốc trong máy/dự án.
-                  </div>
-                </div>
-              </label>
-
-              {sourceType === 'project' && (
-                <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-studio-950 border border-studio-800 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="wmOutputMode"
-                    checked={outputMode === 'overwrite-project'}
-                    onChange={() => setOutputMode('overwrite-project')}
-                    className="mt-0.5 text-indigo-600"
-                  />
-                  <div className="space-y-1.5 flex-1">
-                    <div className="font-semibold text-white">
-                      Ghi đè thẳng vào folder <code className="text-indigo-300">scenes/</code> của dự án
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      Cập nhật trực tiếp ảnh dùng để ghép video của dự án.
-                    </div>
-                    {outputMode === 'overwrite-project' && (
-                      <label className="flex items-center gap-2 pt-1 text-[11px] text-emerald-400 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={createBackup}
-                          onChange={(e) => setCreateBackup(e.target.checked)}
-                          className="rounded text-emerald-600"
-                        />
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>Tự động sao lưu ảnh gốc vào scenes_backup/</span>
-                      </label>
-                    )}
-                  </div>
-                </label>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={handleBatchProcess}
-              disabled={isBusy || selectedPaths.length === 0}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white text-xs font-bold shadow-lg shadow-indigo-600/25 transition-all disabled:opacity-50"
-            >
-              <Play className="w-4 h-4" />
-              <span>
-                {batchMutation.isPending
-                  ? 'Đang xóa logo hàng loạt...'
-                  : `Xóa logo hàng loạt (${selectedPaths.length} ảnh)`}
-              </span>
-            </button>
-
-            {batchResult && (
-              <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2 text-xs">
-                <div className="flex items-center gap-2 text-emerald-400 font-semibold">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>
-                    Đã xóa logo: {batchResult.processedCount}
-                    {batchResult.skippedCount > 0
-                      ? ` | Bỏ qua (không lộ logo): ${batchResult.skippedCount}`
-                      : ''}
-                    {batchResult.failedCount > 0 ? ` | Lỗi: ${batchResult.failedCount}` : ''}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-300 break-all font-mono">
-                  Output: {batchResult.outputFolder}
-                </div>
-                {batchResult.backupFolder && (
-                  <div className="text-[11px] text-slate-400 break-all font-mono">
-                    Backup: {batchResult.backupFolder}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => openOutputFolderMutation.mutate(batchResult.outputFolder)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-studio-800 hover:bg-studio-700 text-white text-[11px] font-medium"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Mở thư mục kết quả</span>
-                </button>
-              </div>
-            )}
-          </div>
         </div>
 
-        {/* Right Column: Interactive Before / After Preview */}
-        <div className="lg:col-span-8 min-w-0 space-y-4">
-          <div className="p-5 rounded-2xl bg-studio-900 border border-studio-800 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
+        {/* Right Column: Large Preview on Top + Step 2 & Step 3 Side-by-Side Below */}
+        <div className="lg:col-span-9 min-w-0 flex flex-col gap-4 min-h-0 lg:overflow-y-auto pr-0.5">
+          {/* Interactive Before / After Preview Card */}
+          <div className="p-4 rounded-2xl bg-studio-900 border border-studio-800 space-y-3 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="min-w-0">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-indigo-400" />
+                  <Eye className="w-4 h-4 text-indigo-400 shrink-0" />
                   <span>Xem trước Trước / Sau</span>
                 </h3>
                 {activeImage && (
-                  <p className="text-[11px] text-slate-400 font-mono mt-0.5 truncate max-w-md">
+                  <p className="text-[11px] text-slate-400 font-mono mt-0.5 truncate max-w-lg">
                     {activeImage.originalName || activeImage.fileName}
                   </p>
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setZoomCorner((z) => !z)}
                   disabled={mode === 'custom' || !activeImage}
                   title={mode === 'custom' ? 'Tắt zoom để kéo chọn vùng trên toàn ảnh' : 'Phóng to góc dưới bên phải'}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                     zoomCorner
                       ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
                       : 'bg-studio-800 border-studio-700 text-slate-300 hover:text-white'
-                  } disabled:opacity-40`}
+                  } disabled:opacity-40 disabled:cursor-not-allowed`}
                 >
                   {zoomCorner ? <ZoomOut className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
                   <span>{zoomCorner ? 'Xem toàn ảnh' : 'Zoom góc dưới phải (2.8x)'}</span>
@@ -987,7 +923,7 @@ export const TabWatermarkRemover = ({
                   type="button"
                   onClick={() => handleRunPreview()}
                   disabled={isBusy || !activeImage}
-                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>{previewMutation.isPending ? 'Đang xử lý...' : 'Xem trước kết quả'}</span>
@@ -996,14 +932,14 @@ export const TabWatermarkRemover = ({
             </div>
 
             {errorMessage && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>{errorMessage}</span>
               </div>
             )}
 
             {previewResult?.skipped && (
-              <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs flex items-center gap-2">
+              <div className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
                 <span>
                   {previewResult.skipReason ||
@@ -1013,14 +949,14 @@ export const TabWatermarkRemover = ({
             )}
 
             {!activeImage ? (
-              <div className="h-96 rounded-2xl border border-dashed border-studio-800 bg-studio-950/60 flex flex-col items-center justify-center text-slate-500 text-xs gap-2">
+              <div className="aspect-[32/9] min-h-[220px] rounded-2xl border border-dashed border-studio-800 bg-studio-950/60 flex flex-col items-center justify-center text-slate-500 text-xs gap-2">
                 <Eraser className="w-8 h-8 text-slate-600" />
                 <span>Chọn dự án, tải ảnh lên hoặc quét thư mục để bắt đầu xem trước.</span>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {/* Original Image Panel */}
-                <div className="space-y-2">
+                <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-slate-300">Ảnh gốc (Trước)</span>
                     {mode === 'custom' && (
@@ -1028,7 +964,7 @@ export const TabWatermarkRemover = ({
                     )}
                   </div>
 
-                  <div className="rounded-xl overflow-hidden bg-studio-950 border border-studio-800 flex items-center justify-center min-h-[260px]">
+                  <div className="aspect-video w-full rounded-xl overflow-hidden bg-studio-950 border border-studio-800 flex items-center justify-center">
                     <div
                       ref={originalOverlayRef}
                       onPointerDown={handleOverlayPointerDown}
@@ -1039,7 +975,7 @@ export const TabWatermarkRemover = ({
                           ? { transform: 'scale(2.8)', transformOrigin: 'bottom right' }
                           : undefined
                       }
-                      className={`relative inline-block transition-transform duration-200 select-none ${
+                      className={`relative inline-flex max-h-full max-w-full transition-transform duration-200 select-none ${
                         mode === 'custom' && !zoomCorner ? 'cursor-crosshair' : ''
                       }`}
                     >
@@ -1047,7 +983,7 @@ export const TabWatermarkRemover = ({
                         src={`${activeImage.previewUrl}&t=${cacheBuster}`}
                         alt="Ảnh gốc"
                         draggable={false}
-                        className="max-h-[420px] w-auto block pointer-events-none"
+                        className="max-h-full max-w-full w-auto h-auto object-contain block pointer-events-none"
                       />
 
                       {/* Custom draggable box */}
@@ -1080,7 +1016,7 @@ export const TabWatermarkRemover = ({
                 </div>
 
                 {/* Cleaned Image Panel */}
-                <div className="space-y-2">
+                <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-slate-300">Kết quả (Sau khi xóa logo)</span>
                     {previewResult && (
@@ -1090,7 +1026,7 @@ export const TabWatermarkRemover = ({
                     )}
                   </div>
 
-                  <div className="rounded-xl overflow-hidden bg-studio-950 border border-studio-800 flex items-center justify-center min-h-[260px]">
+                  <div className="aspect-video w-full rounded-xl overflow-hidden bg-studio-950 border border-studio-800 flex items-center justify-center">
                     {previewResult ? (
                       <div
                         style={
@@ -1098,12 +1034,12 @@ export const TabWatermarkRemover = ({
                             ? { transform: 'scale(2.8)', transformOrigin: 'bottom right' }
                             : undefined
                         }
-                        className="relative inline-block transition-transform duration-200"
+                        className="relative inline-flex max-h-full max-w-full transition-transform duration-200"
                       >
                         <img
                           src={`${previewResult.previewUrl}&t=${cacheBuster}`}
                           alt="Kết quả đã xóa logo"
-                          className="max-h-[420px] w-auto block"
+                          className="max-h-full max-w-full w-auto h-auto object-contain block"
                         />
                       </div>
                     ) : (
@@ -1117,26 +1053,416 @@ export const TabWatermarkRemover = ({
               </div>
             )}
 
-            {detectedRegion && (
-              <div className="p-3 rounded-xl bg-studio-950 border border-studio-800 flex flex-wrap items-center gap-4 text-[11px] text-slate-300">
-                <span>
-                  Loại nhận diện:{' '}
-                  <strong className="text-indigo-300 font-mono">{detectedRegion.detectedType}</strong>
+            {/* Reserved-height telemetry bar to avoid content jumping */}
+            <div className="min-h-[34px] px-3 py-1.5 rounded-xl bg-studio-950 border border-studio-800 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-300">
+              {detectedRegion ? (
+                <>
+                  <span>
+                    Loại nhận diện:{' '}
+                    <strong className="text-indigo-300 font-mono">{detectedRegion.detectedType}</strong>
+                  </span>
+                  <span>
+                    Thuật toán áp dụng:{' '}
+                    <strong className="text-emerald-400 font-mono">{detectedRegion.algorithmUsed}</strong>
+                  </span>
+                  <span>
+                    Nguồn vùng:{' '}
+                    <strong className="text-slate-200 font-mono">{detectedRegion.detectionSource}</strong>
+                  </span>
+                  <span className="font-mono text-slate-400">
+                    Vùng: x={detectedRegion.x}, y={detectedRegion.y}, {detectedRegion.width}×{detectedRegion.height}px
+                    ({detectedRegion.imageWidth}×{detectedRegion.imageHeight})
+                  </span>
+                </>
+              ) : (
+                <span className="text-slate-500">
+                  Chọn ảnh bên trái rồi bấm &ldquo;Xem trước kết quả&rdquo; để kiểm tra vùng nhận diện và độ sạch trước khi chạy hàng loạt.
                 </span>
-                <span>
-                  Thuật toán áp dụng:{' '}
-                  <strong className="text-emerald-400 font-mono">{detectedRegion.algorithmUsed}</strong>
-                </span>
-                <span>
-                  Nguồn vùng:{' '}
-                  <strong className="text-slate-200 font-mono">{detectedRegion.detectionSource}</strong>
-                </span>
-                <span className="font-mono text-slate-400">
-                  Vùng: x={detectedRegion.x}, y={detectedRegion.y}, {detectedRegion.width}×{detectedRegion.height}px
-                  ({detectedRegion.imageWidth}×{detectedRegion.imageHeight})
-                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom Side-by-Side Row: Step 2 (Settings) & Step 3 (Export + SSE Progress) */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
+            {/* Step 2: Algorithm Settings */}
+            <div className="p-4 rounded-2xl bg-studio-900 border border-studio-800 space-y-3 flex flex-col min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2 truncate">
+                  <Sliders className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <span className="truncate">2. Chế độ &amp; Thuật toán xóa</span>
+                </h3>
+                {!embedded && lamaStatus?.available && (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[10px] text-emerald-300 shrink-0">
+                    <Cpu className="w-3 h-3 shrink-0" />
+                    <span>
+                      {lamaStatus.loaded && lamaStatus.provider === 'cuda'
+                        ? 'GPU CUDA'
+                        : lamaStatus.imageServiceOnline
+                        ? 'GPU sẵn sàng'
+                        : lamaStatus.provider === 'cpu'
+                        ? lamaStatus.fallbackReason
+                          ? 'CPU (Fallback)'
+                          : 'CPU'
+                        : `LaMa ${lamaStatus.fileSizeMB ?? ''}MB`}
+                    </span>
+                  </span>
+                )}
               </div>
-            )}
+
+              <div className="space-y-2.5 flex-1">
+                {images.length >= 2 && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={handleDetectBatchConsensus}
+                      disabled={isBusy}
+                      className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Crosshair className="w-4 h-4 shrink-0" />
+                      <span>
+                        {detectBatchMutation.isPending
+                          ? 'Đang phân tích mẫu cả bộ ảnh...'
+                          : `Tự dò & khóa vị trí từ cả bộ ảnh (${images.length} ảnh)`}
+                      </span>
+                    </button>
+
+                    {consensusNotice && (
+                      <div
+                        className={`p-2 rounded-xl border text-[11px] leading-relaxed ${
+                          consensusNotice.detected
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                            : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                        }`}
+                      >
+                        <div className="font-semibold">
+                          {consensusNotice.detected
+                            ? `Đã khóa tự động từ bộ ảnh${
+                                typeof consensusNotice.confidence === 'number'
+                                  ? ` (độ tin cậy ${Math.round(consensusNotice.confidence * 100)}%)`
+                                  : ''
+                              }`
+                            : 'Chưa khóa được tự động'}
+                        </div>
+                        <div>{consensusNotice.message}</div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label className="text-xs text-slate-400 block mb-1">Loại logo cần xóa:</label>
+                  <select
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value as WatermarkRemovalMode)}
+                    className="w-full px-3 py-2 rounded-xl bg-studio-950 border border-studio-700 text-xs text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+                  >
+                    <option value="auto">Tự động nhận diện (Gemini + Flow AI)</option>
+                    <option value="gemini-sparkle">Logo Gemini (Ngôi sao 4 cánh bán trong suốt)</option>
+                    <option value="flow-ai">Logo Google Flow (Badge chữ AI)</option>
+                    <option value="custom">Vùng tùy chỉnh (Kéo chọn trên ảnh)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs text-slate-400 block mb-1">Thuật toán xử lý:</label>
+                  <select
+                    value={algorithm}
+                    onChange={(e) => setAlgorithm(e.target.value as WatermarkRemovalAlgorithm)}
+                    className="w-full px-3 py-2 rounded-xl bg-studio-950 border border-studio-700 text-xs text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+                  >
+                    <option value="auto">Tự động (Exact Alpha cho Gemini / LaMa AI cho Flow &amp; Custom)</option>
+                    <option value="lama-inpaint">LaMa AI (Chuẩn Photoshop - Sắc nét nhất)</option>
+                    <option value="reverse-alpha">Reverse Alpha (Giữ vân nền gốc - cho Gemini)</option>
+                    <option value="smart-inpaint">Smart Inpaint + Grain (Nhẹ - cho nền trơn)</option>
+                    <option value="ffmpeg-delogo">FFmpeg Delogo (Nội suy nhanh)</option>
+                  </select>
+
+                  {lamaStatus && !lamaStatus.available && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 space-y-1.5">
+                      <div className="truncate" title={lamaStatus.modelPath}>
+                        Chưa có model LaMa tại <code className="font-mono">{lamaStatus.modelPath}</code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setErrorMessage(null);
+                          try {
+                            await downloadLamaMutation.mutateAsync();
+                          } catch (err: any) {
+                            setErrorMessage(
+                              err?.response?.data?.error || err?.message || 'Lỗi tải model LaMa'
+                            );
+                          }
+                        }}
+                        disabled={downloadLamaMutation.isPending}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>
+                          {downloadLamaMutation.isPending
+                            ? 'Đang tải model (~198 MB)...'
+                            : 'Tải model LaMa (~198 MB)'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {mode === 'custom' && (
+                  <div className="p-2.5 rounded-xl bg-studio-950 border border-studio-800 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-amber-400">
+                      Kéo chuột trên ảnh gốc phía trên hoặc chọn preset:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CUSTOM_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => setCustomBox(preset.box)}
+                          className="px-2 py-1 rounded-lg bg-studio-800 hover:bg-studio-700 text-[11px] text-slate-200 transition-colors cursor-pointer"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400">
+                      Box: x={customBox.x}%, y={customBox.y}%, w={customBox.width}%, h={customBox.height}%
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <div className="flex justify-between text-[11px] mb-1 gap-1">
+                      <span className="text-slate-400 truncate">Padding (Viền)</span>
+                      <span className="text-indigo-400 font-mono shrink-0">{paddingPx} px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={16}
+                      step={1}
+                      value={paddingPx}
+                      onChange={(e) => setPaddingPx(Number(e.target.value))}
+                      className="w-full accent-indigo-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[11px] mb-1 gap-1">
+                      <span className="text-slate-400 truncate">Vân nền (Grain)</span>
+                      <span className="text-indigo-400 font-mono shrink-0">{grainStrengthPercent}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={grainStrengthPercent}
+                      onChange={(e) => setGrainStrengthPercent(Number(e.target.value))}
+                      className="w-full accent-indigo-500 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Step 3: Batch Output & Real-time Progress */}
+            <div className="p-4 rounded-2xl bg-studio-900 border border-studio-800 space-y-3 flex flex-col justify-between min-w-0">
+              <div className="space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <span>3. Xuất kết quả hàng loạt</span>
+                </h3>
+
+                <div className="space-y-2 text-xs">
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-studio-950 border border-studio-800 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="wmOutputMode"
+                      checked={outputMode === 'output-folder'}
+                      onChange={() => setOutputMode('output-folder')}
+                      className="mt-0.5 text-indigo-600 cursor-pointer"
+                    />
+                    <div>
+                      <div className="font-semibold text-white">Lưu ra thư mục Output riêng</div>
+                      <div className="text-[11px] text-slate-400">
+                        An toàn, giữ nguyên toàn bộ ảnh gốc trong máy/dự án.
+                      </div>
+                    </div>
+                  </label>
+
+                  {sourceType === 'project' && (
+                    <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-studio-950 border border-studio-800 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="wmOutputMode"
+                        checked={outputMode === 'overwrite-project'}
+                        onChange={() => setOutputMode('overwrite-project')}
+                        className="mt-0.5 text-indigo-600 cursor-pointer"
+                      />
+                      <div className="space-y-1.5 flex-1">
+                        <div className="font-semibold text-white">
+                          Ghi đè thẳng vào folder <code className="text-indigo-300">scenes/</code> của dự án
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          Cập nhật trực tiếp ảnh dùng để ghép video của dự án.
+                        </div>
+                        {outputMode === 'overwrite-project' && (
+                          <label className="flex items-center gap-2 pt-0.5 text-[11px] text-emerald-400 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={createBackup}
+                              onChange={(e) => setCreateBackup(e.target.checked)}
+                              className="rounded text-emerald-600 cursor-pointer"
+                            />
+                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                            <span>Tự động sao lưu ảnh gốc vào scenes_backup/</span>
+                          </label>
+                        )}
+                      </div>
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                {!isBatchRunning ? (
+                  <button
+                    type="button"
+                    onClick={handleBatchProcess}
+                    disabled={isBusy || selectedPaths.length === 0}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white text-xs font-bold shadow-lg shadow-indigo-600/25 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Play className="w-4 h-4" />
+                    <span>Xóa logo hàng loạt ({selectedPaths.length} ảnh)</span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled
+                      className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-indigo-600/60 text-white text-xs font-bold cursor-wait"
+                    >
+                      <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                      <span>
+                        {batchProgress?.phase === 'analyzing'
+                          ? 'Đang phân tích vị trí logo...'
+                          : `Đang xóa logo (${batchProgress?.completed ?? 0}/${batchProgress?.total ?? selectedPaths.length})...`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStopBatch}
+                      className="flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      <span>Dừng</span>
+                    </button>
+                  </div>
+                )}
+
+                {isBatchRunning && batchProgress && (
+                  <div className="p-3 rounded-xl bg-studio-950 border border-indigo-500/30 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-indigo-300 truncate">
+                        {batchProgress.phase === 'analyzing'
+                          ? 'Đang phân tích vị trí logo chung...'
+                          : 'Đang xử lý ảnh...'}
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-white whitespace-nowrap shrink-0">
+                        {batchProgress.completed} / {batchProgress.total} ảnh ({batchProgress.percent}%)
+                      </span>
+                    </div>
+
+                    <div className="w-full h-2.5 rounded-full bg-studio-900 border border-studio-800 overflow-hidden">
+                      <div
+                        style={{
+                          width:
+                            batchProgress.phase === 'analyzing'
+                              ? '100%'
+                              : `${Math.max(2, batchProgress.percent)}%`,
+                        }}
+                        className={`h-full rounded-full transition-all duration-200 ${
+                          batchProgress.phase === 'analyzing'
+                            ? 'bg-gradient-to-r from-indigo-500/40 via-sky-400/80 to-indigo-500/40 animate-pulse'
+                            : 'bg-gradient-to-r from-indigo-500 via-sky-500 to-emerald-400'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="text-[11px] text-slate-300 font-mono truncate">
+                      {batchProgress.currentFileName
+                        ? `Đang/vừa xử lý: ${batchProgress.currentFileName}`
+                        : batchProgress.message || 'Đang chuẩn bị...'}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center flex-wrap gap-x-3 gap-y-1 font-medium">
+                        <span className="text-emerald-400">
+                          Đã xóa: {batchProgress.processedCount}
+                        </span>
+                        <span className="text-sky-400">
+                          Bỏ qua: {batchProgress.skippedCount}
+                        </span>
+                        {batchProgress.failedCount > 0 && (
+                          <span className="text-rose-400">
+                            Lỗi: {batchProgress.failedCount}
+                          </span>
+                        )}
+                      </div>
+                      {etaSeconds !== null && (
+                        <span className="font-mono text-slate-400 whitespace-nowrap">
+                          ~{etaSeconds >= 60 ? `${Math.floor(etaSeconds / 60)}p ${etaSeconds % 60}s` : `${etaSeconds}s`} còn lại
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {batchResult && (
+                  <div
+                    className={`p-3 rounded-xl border space-y-2 text-xs ${
+                      batchResult.cancelled
+                        ? 'bg-amber-500/10 border-amber-500/30'
+                        : 'bg-emerald-500/10 border-emerald-500/30'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-2 font-semibold ${
+                        batchResult.cancelled ? 'text-amber-300' : 'text-emerald-400'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        Đã xóa logo: {batchResult.processedCount}
+                        {batchResult.skippedCount > 0
+                          ? ` | Bỏ qua (không lộ logo): ${batchResult.skippedCount}`
+                          : ''}
+                        {batchResult.failedCount > 0 ? ` | Lỗi: ${batchResult.failedCount}` : ''}
+                        {batchResult.cancelled ? ' (Đã dừng giữa chừng)' : ''}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-300 break-all font-mono">
+                      Output: {batchResult.outputFolder}
+                    </div>
+                    {batchResult.backupFolder && (
+                      <div className="text-[11px] text-slate-400 break-all font-mono">
+                        Backup: {batchResult.backupFolder}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openOutputFolderMutation.mutate(batchResult.outputFolder)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-studio-800 hover:bg-studio-700 text-white text-[11px] font-medium cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Mở thư mục kết quả</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </div>

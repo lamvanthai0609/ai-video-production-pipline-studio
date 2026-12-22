@@ -10,6 +10,8 @@ import {
   previewWatermarkRemoval,
   detectBatchWatermark,
   batchRemoveWatermark,
+  getLamaModelStatus,
+  downloadLamaModel,
 } from '../../service/api.js';
 import {
   IWatermarkPreviewRequest,
@@ -128,6 +130,29 @@ export const useBatchRemoveWatermarkMutation = () => {
         queryClient.invalidateQueries({ queryKey: queryKeys.projects.detail(variables.projectId) });
         queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       }
+    },
+  });
+};
+
+export const useLamaModelStatusQuery = () => {
+  return useQuery({
+    queryKey: queryKeys.tools.lamaStatus,
+    queryFn: async () => {
+      const res = await getLamaModelStatus();
+      return res.data;
+    },
+  });
+};
+
+export const useDownloadLamaModelMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await downloadLamaModel();
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tools.lamaStatus });
     },
   });
 };

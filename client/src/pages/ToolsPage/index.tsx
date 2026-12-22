@@ -20,6 +20,7 @@ import { TabWatermarkRemover } from '../../components/TabWatermarkRemover/index.
 import { TabPdfTts } from '../../components/TabPdfTts/index.js';
 import { AudioWaveformPlayer } from '../../components/AudioWaveformPlayer/index.js';
 import { TtsLoudnessControl } from '../../components/TtsLoudnessControl/index.js';
+import { TtsProviderSwitcher } from '../../components/TtsProviderSwitcher/index.js';
 import { CapCutEditorModal } from '../../components/CapCutEditorModal/index.js';
 import {
   useTTSStatusQuery,
@@ -219,7 +220,7 @@ const QuickTTSStudio: React.FC = () => {
             <span>{isServerReady ? 'TTS Service Sẵn Sàng' : 'TTS Chưa Khởi Động'}</span>
           </div>
 
-          {!isServerReady && (
+          {!isServerReady && ttsStatus?.provider !== 'colab' && (
             <button
               onClick={handleStartService}
               disabled={startTtsMutation.isPending}
@@ -233,6 +234,8 @@ const QuickTTSStudio: React.FC = () => {
           )}
         </div>
       </div>
+
+      <TtsProviderSwitcher />
 
       {/* Model & Voice Configuration Controls */}
       <div className="p-5 rounded-2xl bg-studio-900 border border-studio-800 space-y-4">

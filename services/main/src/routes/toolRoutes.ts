@@ -18,6 +18,7 @@ import {
   WatermarkAlgorithm,
   ICustomBoxPercent,
 } from '../services/watermarkRemovalService.js';
+import { getLamaModelStatus, downloadLamaModel } from '../services/lamaInpaintService.js';
 import { VideoProject } from '../models/VideoProject.js';
 
 const router = Router();
@@ -557,7 +558,13 @@ function normalizeWatermarkOptions(body: any): {
   grainStrength: number;
 } {
   const validModes: WatermarkMode[] = ['auto', 'gemini-sparkle', 'flow-ai', 'custom'];
-  const validAlgos: WatermarkAlgorithm[] = ['auto', 'reverse-alpha', 'smart-inpaint', 'ffmpeg-delogo'];
+  const validAlgos: WatermarkAlgorithm[] = [
+    'auto',
+    'lama-inpaint',
+    'reverse-alpha',
+    'smart-inpaint',
+    'ffmpeg-delogo',
+  ];
 
   const mode: WatermarkMode = validModes.includes(body?.mode) ? body.mode : 'auto';
   const algorithm: WatermarkAlgorithm = validAlgos.includes(body?.algorithm) ? body.algorithm : 'auto';
@@ -750,6 +757,136 @@ router.post('/remove-watermark/batch', async (req: Request, res: Response) => {
   } catch (err: any) {
     console.error('Error batch removing watermarks:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/tools/remove-watermark/batch-stream - Remove watermark from multiple images with SSE progress
+router.post('/remove-watermark/batch-stream', async (req: Request, res: Response) => {
+  const { filePaths, projectId, outputMode = 'output-folder', createBackup = true } = req.body;
+
+  if (!Array.isArray(filePaths) || filePaths.length === 0) {
+    return res.status(400).json({ error: 'Danh sách file ảnh cần xử lý đang trống' });
+  }
+
+  const sanitizedPaths = filePaths
+    .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+    .filter((p) => SUPPORTED_WATERMARK_EXTS.has(path.extname(p).toLowerCase()));
+
+  if (sanitizedPaths.length === 0) {
+    return res.status(400).json({ error: 'Không có file ảnh hợp lệ nào trong danh sách' });
+  }
+
+  let projectFolderPath: string | undefined;
+  try {
+    if (outputMode === 'overwrite-project') {
+      if (!projectId || typeof projectId !== 'string') {
+        return res.status(400).json({ error: 'Thiếu projectId khi chọn ghi đè ảnh dự án' });
+      }
+      const project = await VideoProject.findById(projectId);
+      if (!project) {
+        return res.status(404).json({ error: 'Không tìm thấy dự án' });
+      }
+      projectFolderPath = project.folderPath;
+    }
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      abortController.abort();
+    }
+  });
+
+  const sendEvent = (payload: Record<string, unknown>) => {
+    if (!res.writableEnded && !abortController.signal.aborted) {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    }
+  };
+
+  try {
+    const baseOutDir = await getToolsOutputDirectory();
+    const batchOutDir = path.join(baseOutDir, `cleaned_images_${Date.now()}`);
+    const options = normalizeWatermarkOptions(req.body);
+
+    sendEvent({
+      type: 'start',
+      total: sanitizedPaths.length,
+      message: `Bắt đầu xử lý ${sanitizedPaths.length} ảnh...`,
+    });
+
+    const batchRes = await batchRemoveWatermarks({
+      filePaths: sanitizedPaths,
+      outputMode: outputMode === 'overwrite-project' ? 'overwrite-project' : 'output-folder',
+      outputDir: batchOutDir,
+      projectFolderPath,
+      createBackup: Boolean(createBackup),
+      options,
+      signal: abortController.signal,
+      onProgress: (evt) => {
+        sendEvent({
+          type: 'progress',
+          ...evt,
+        });
+      },
+    });
+
+    if (outputMode === 'overwrite-project' && projectId && batchRes.processedCount > 0) {
+      await syncProjectWithDisk(projectId);
+    }
+
+    if (!res.writableEnded) {
+      sendEvent({
+        type: 'complete',
+        result: {
+          success: batchRes.success,
+          processedCount: batchRes.processedCount,
+          skippedCount: batchRes.skippedCount,
+          failedCount: batchRes.failedCount,
+          cancelled: batchRes.cancelled,
+          outputFolder: batchRes.outputFolder,
+          backupFolder: batchRes.backupFolder,
+          consensusRegions: batchRes.consensusRegions,
+          results: batchRes.results,
+        },
+      });
+      res.end();
+    }
+  } catch (err: any) {
+    console.error('Error streaming batch watermark removal:', err);
+    if (!res.writableEnded) {
+      res.write(
+        `data: ${JSON.stringify({ type: 'error', error: err.message || 'Lỗi xử lý hàng loạt' })}\n\n`
+      );
+      res.end();
+    }
+  }
+});
+
+// GET /api/tools/remove-watermark/lama-status - Check local LaMa ONNX model availability & provider
+router.get('/remove-watermark/lama-status', async (_req: Request, res: Response) => {
+  try {
+    res.json(await getLamaModelStatus());
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/tools/remove-watermark/download-lama - Download lama_fp32.onnx to configured path
+router.post('/remove-watermark/download-lama', async (_req: Request, res: Response) => {
+  try {
+    const status = await downloadLamaModel();
+    res.json(status);
+  } catch (err: any) {
+    console.error('Error downloading LaMa model:', err);
+    res.status(500).json({ error: err.message || 'Lỗi tải model LaMa ONNX' });
   }
 });
 

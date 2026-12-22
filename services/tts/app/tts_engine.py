@@ -38,6 +38,7 @@ except ImportError:
     HAS_VIENEU = False
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+SPEAKERS_CACHE_FILE = Path(__file__).resolve().parent.parent / "data" / "speakers_cache.json"
 
 AVAILABLE_MODELS = [
     {
@@ -347,17 +348,44 @@ class TTSEngine:
         print(f"[✓] Đã nạp thành công mô hình {model_name}")
         return tts
 
-    def get_speakers(self, model_name: str) -> List[str]:
+    def _load_speakers_cache(self) -> Dict[str, List[str]]:
+        if not SPEAKERS_CACHE_FILE.exists():
+            return {}
+        try:
+            with open(SPEAKERS_CACHE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+        except Exception as e:
+            print(f"[!] Lỗi đọc cache speakers: {e}")
+            return {}
+
+    def _save_speakers_cache(self, cache: Dict[str, List[str]]) -> None:
+        try:
+            SPEAKERS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with open(SPEAKERS_CACHE_FILE, "w", encoding="utf-8") as f:
+                json.dump(cache, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            print(f"[!] Lỗi lưu cache speakers: {e}")
+
+    def get_speakers(self, model_name: str, refresh: bool = False) -> List[str]:
+        cache = self._load_speakers_cache()
+        if not refresh and model_name in cache:
+            return cache[model_name]
+
         if model_name.startswith("vieneu"):
             engine_inst = self.load_model(model_name)
             preset_voices = engine_inst.list_preset_voices()
-            return [voice_id for label, voice_id in preset_voices]
+            speakers = [voice_id for label, voice_id in preset_voices]
+        else:
+            tts = self.load_model(model_name)
+            if not tts.is_multi_speaker or not tts.speakers:
+                speakers = []
+            else:
+                speakers = [s.strip() for s in tts.speakers if s and s.strip()]
 
-        tts = self.load_model(model_name)
-        if not tts.is_multi_speaker or not tts.speakers:
-            return []
-        clean_speakers = [s.strip() for s in tts.speakers if s and s.strip()]
-        return clean_speakers
+        cache[model_name] = speakers
+        self._save_speakers_cache(cache)
+        return speakers
 
     def split_sentences(self, text: str, language: str = "en") -> List[str]:
         lang_code = language.split("-")[0] if language else "en"

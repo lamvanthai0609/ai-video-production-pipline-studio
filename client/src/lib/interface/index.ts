@@ -236,12 +236,22 @@ export interface ITTSGpuInfo {
   error?: string;
 }
 
+export type TTSProviderType = 'local' | 'colab';
+
+export interface ITTSProviderConfig {
+  provider: TTSProviderType;
+  colabUrl: string;
+  activeUrl?: string;
+}
+
 export interface ITTSStatus {
   online: boolean;
   status: 'offline' | 'starting' | 'online' | 'stopping';
   service?: string;
   port: number;
-  mode?: 'bat' | 'docker' | null;
+  mode?: 'bat' | 'docker' | 'colab' | null;
+  provider?: TTSProviderType;
+  colabUrl?: string;
   gpu?: ITTSGpuInfo | null;
   pid?: number | null;
 }
@@ -314,7 +324,25 @@ export interface ITTSOutputsClearResult {
 }
 
 export type WatermarkRemovalMode = 'auto' | 'gemini-sparkle' | 'flow-ai' | 'custom';
-export type WatermarkRemovalAlgorithm = 'auto' | 'reverse-alpha' | 'smart-inpaint' | 'ffmpeg-delogo';
+export type WatermarkRemovalAlgorithm =
+  | 'auto'
+  | 'lama-inpaint'
+  | 'reverse-alpha'
+  | 'smart-inpaint'
+  | 'ffmpeg-delogo';
+
+export interface ILamaModelStatus {
+  available: boolean;
+  modelPath: string;
+  fileSizeMB?: number;
+  loaded: boolean;
+  provider: 'cuda' | 'dml' | 'cpu' | null;
+  deviceName?: string;
+  fallbackReason?: string;
+  imageServiceOnline?: boolean;
+  imageServiceUrl?: string;
+  error?: string;
+}
 
 export interface IWatermarkCustomBox {
   x: number; // 0..100 (%)
@@ -331,7 +359,12 @@ export interface IWatermarkDetectedRegion {
   imageWidth: number;
   imageHeight: number;
   detectedType: 'gemini-sparkle' | 'flow-ai' | 'custom';
-  algorithmUsed: 'exact-reverse-alpha' | 'reverse-alpha' | 'smart-inpaint' | 'ffmpeg-delogo';
+  algorithmUsed:
+    | 'exact-reverse-alpha'
+    | 'lama-inpaint'
+    | 'reverse-alpha'
+    | 'smart-inpaint'
+    | 'ffmpeg-delogo';
   detectionSource: 'batch-consensus' | 'template-ncc' | 'custom-box';
   confidence?: number;
   hasExactAlphaMap?: boolean;
@@ -402,11 +435,25 @@ export interface IWatermarkBatchItemResult {
   error?: string;
 }
 
+export interface IWatermarkBatchProgress {
+  phase: 'analyzing' | 'processing';
+  completed: number;
+  total: number;
+  percent: number;
+  processedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  currentFileName?: string;
+  message?: string;
+  startedAt: number;
+}
+
 export interface IWatermarkBatchResponse {
   success: boolean;
   processedCount: number;
   skippedCount: number;
   failedCount: number;
+  cancelled?: boolean;
   outputFolder: string;
   backupFolder?: string;
   consensusRegions?: IWatermarkDetectedRegion[];
@@ -511,19 +558,22 @@ export interface IPdfChapterExportStatus {
   outputFile?: string;
   error?: string;
   ttsProgress?: number;
+  currentSentence?: number;
+  totalSentences?: number;
 }
 
 export interface IPdfBatchExportJob {
   jobId: string;
   filePath: string;
   outputDir: string;
-  status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  status: 'pending' | 'processing' | 'paused' | 'completed' | 'failed' | 'cancelled';
   totalChapters: number;
   completedChapters: number;
   currentChapterIndex: number | null;
   currentChapterTitle: string | null;
   mergedOutputFile?: string;
   error?: string;
+  pauseReason?: string;
   chapters: IPdfChapterExportStatus[];
   createdAt: string;
   updatedAt: string;

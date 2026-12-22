@@ -1,0 +1,11 @@
+{
+  "client": 5173,
+  "main": 8000,
+  "tts": 8100,
+  "flowImage": {
+    "base": 8200,
+    "profile1": 8201,
+    "profile2": 8202
+  },
+  "image": 8300
+}

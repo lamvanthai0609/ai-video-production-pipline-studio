@@ -37,6 +37,7 @@ import {
 } from '../../lib/hook/queries/index.js';
 import { AudioWaveformPlayer } from '../AudioWaveformPlayer/index.js';
 import { TtsLoudnessControl } from '../TtsLoudnessControl/index.js';
+import { TtsProviderSwitcher } from '../TtsProviderSwitcher/index.js';
 
 interface Step2TTSModalProps {
   isOpen: boolean;
@@ -321,8 +322,10 @@ export const Step2TTSModal: React.FC<Step2TTSModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-6 space-y-5 overflow-y-auto flex-1">
+          <TtsProviderSwitcher compact />
+
           {/* TTS Service Offline Warning Banner */}
-          {!ttsStatus?.online && (
+          {!ttsStatus?.online && ttsStatus?.provider !== 'colab' && (
             <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/30 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 text-xs text-amber-300">
                 <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />

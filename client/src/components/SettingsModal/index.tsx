@@ -25,6 +25,7 @@ import {
   LogIn,
 } from 'lucide-react';
 import { ISystemStatus } from '../../lib/interface/index.js';
+import { APP_PORTS } from '../../lib/config/ports.js';
 import {
   useAppSettingsQuery,
   useUpdateAppSettingsMutation,
@@ -435,7 +436,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-xs font-semibold text-slate-200">TTS Microservice (Coqui & SRT)</h4>
-                      <p className="text-[11px] text-slate-400">Dịch vụ Python tổng hợp giọng nói & subtitle (Port 8000)</p>
+                      <p className="text-[11px] text-slate-400">Dịch vụ Python tổng hợp giọng nói & subtitle (Port {APP_PORTS.tts})</p>
                     </div>
                   </div>
                   <div data-testid="tts-status-badge" className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
@@ -699,7 +700,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-xs font-semibold text-slate-200">Google Flow Image Microservice</h4>
-                      <p className="text-[11px] text-slate-400">Dịch vụ tự động sinh ảnh qua Google Flow & Chrome Profile (Port 8001)</p>
+                      <p className="text-[11px] text-slate-400">Dịch vụ tự động sinh ảnh qua Google Flow & Chrome Profile (Port {APP_PORTS.flowImage.profile1}/{APP_PORTS.flowImage.profile2})</p>
                     </div>
                   </div>
                   <div data-testid="tts-status-badge" className="flex items-center gap-2 shrink-0 self-start sm:self-auto">

@@ -32,6 +32,7 @@ import {
   useStartFlowImageMutation,
   useStopFlowImageMutation,
 } from '../../../../lib/hook/queries/index.js';
+import { APP_PORTS } from '../../../../lib/config/ports.js';
 
 interface StepScenesCardProps {
   projectId?: string;
@@ -92,7 +93,9 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
   }, [flowProjectId, projectId]);
 
   const savedFlowProjectId = runtimeFlowProjectId || flowProjectId;
-  const activePort = flowStatus?.port || (selectedProfileId === 'profile2' ? 8002 : 8001);
+  const activePort =
+    flowStatus?.port ||
+    (selectedProfileId === 'profile2' ? APP_PORTS.flowImage.profile2 : APP_PORTS.flowImage.profile1);
 
   const handleStartFlow = async () => {
     setGenMessage(`Đang khởi động Google Flow (${selectedProfileId === 'profile2' ? 'Profile 2' : 'Profile 1'}) & mở Chrome...`);
@@ -342,8 +345,8 @@ export const StepScenesCard: React.FC<StepScenesCardProps> = ({
                   title="Chọn Chrome Profile để chạy Google Flow độc lập"
                   className="px-2 py-0.5 rounded-md bg-studio-900 border border-studio-700 text-[11px] font-medium text-slate-200 focus:outline-none focus:border-indigo-500 disabled:opacity-50"
                 >
-                  <option value="profile1">Profile 1 (:8001)</option>
-                  <option value="profile2">Profile 2 (:8002)</option>
+                  <option value="profile1">Profile 1 (:{APP_PORTS.flowImage.profile1})</option>
+                  <option value="profile2">Profile 2 (:{APP_PORTS.flowImage.profile2})</option>
                 </select>
                 <span
                   data-testid="flow-service-status"

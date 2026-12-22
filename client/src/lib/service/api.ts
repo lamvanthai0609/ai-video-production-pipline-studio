@@ -16,6 +16,8 @@ import {
   IToolBrandImage,
   IToolWatermarkConfig,
   ITTSStatus,
+  ITTSProviderConfig,
+  TTSProviderType,
   ITTSModelItem,
   ITTSSpeakersResponse,
   ITTSTaskStatus,
@@ -28,6 +30,7 @@ import {
   IWatermarkDetectBatchResponse,
   IWatermarkBatchRequest,
   IWatermarkBatchResponse,
+  ILamaModelStatus,
   IStoryChapterItem,
   IStoryInspectResult,
   IStoryFetchResult,
@@ -48,6 +51,8 @@ export type {
   IToolBrandImage,
   IToolWatermarkConfig,
   ITTSStatus,
+  ITTSProviderConfig,
+  TTSProviderType,
   ITTSModelItem,
   ITTSSpeakersResponse,
   ITTSTaskStatus,
@@ -55,8 +60,7 @@ export type {
   ITTSOutputsInfo,
   ITTSOutputsClearResult,
 };
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_BASE_URL } from '../config/ports.js';
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -389,7 +393,19 @@ export const detectBatchWatermark = (payload: IWatermarkDetectBatchRequest) =>
 export const batchRemoveWatermark = (payload: IWatermarkBatchRequest) =>
   api.post<IWatermarkBatchResponse>('/tools/remove-watermark/batch', payload);
 
+export const getBatchWatermarkStreamUrl = () =>
+  `${API_BASE_URL}/tools/remove-watermark/batch-stream`;
+
+export const getLamaModelStatus = () =>
+  api.get<ILamaModelStatus>('/tools/remove-watermark/lama-status');
+
+export const downloadLamaModel = () =>
+  api.post<ILamaModelStatus>('/tools/remove-watermark/download-lama');
+
 // TTS Microservice Lifecycle & Synthesis
+export const getTTSConfig = () => api.get<ITTSProviderConfig>('/tts/config');
+export const updateTTSConfig = (payload: { provider: TTSProviderType; colabUrl?: string }) =>
+  api.post<{ success: boolean; config: ITTSProviderConfig; status: ITTSStatus }>('/tts/config', payload);
 export const getTTSStatus = () => api.get<ITTSStatus>('/tts/status');
 export const startTTSService = (mode: 'bat' | 'docker' = 'bat') =>
   api.post<{ success: boolean; message: string; status: ITTSStatus }>('/tts/start', { mode });

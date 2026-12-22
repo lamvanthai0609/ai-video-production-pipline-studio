@@ -474,7 +474,8 @@ export function applyTextCleanOptions(
 ): string {
   const customPatterns = (options.removeCustomPatterns || [])
     .map((p) => p.trim())
-    .filter((p) => p.length > 0);
+    .filter((p) => p.length > 0)
+    .sort((a, b) => b.length - a.length);
 
   const processedPages = pageLinesList.map((lines) => {
     let filtered = [...lines];
@@ -493,10 +494,30 @@ export function applyTextCleanOptions(
     }
 
     if (customPatterns.length > 0) {
-      filtered = filtered.filter((line) => {
-        const trimmed = line.trim();
-        return !customPatterns.some((pattern) => trimmed === pattern || trimmed.includes(pattern));
-      });
+      const nextFiltered: string[] = [];
+      for (const line of filtered) {
+        if (!line.trim()) {
+          nextFiltered.push(line);
+          continue;
+        }
+        let nextLine = line;
+        let changed = false;
+        for (const pattern of customPatterns) {
+          if (nextLine.includes(pattern)) {
+            nextLine = nextLine.split(pattern).join('');
+            changed = true;
+          }
+        }
+        if (!changed) {
+          nextFiltered.push(line);
+          continue;
+        }
+        const cleanedLine = nextLine.replace(/[ \t]{2,}/g, ' ').trim();
+        if (cleanedLine.length > 0) {
+          nextFiltered.push(cleanedLine);
+        }
+      }
+      filtered = nextFiltered;
     }
 
     if (options.removeDecorativeLines) {

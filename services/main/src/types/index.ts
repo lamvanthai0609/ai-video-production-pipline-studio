@@ -89,12 +89,21 @@ export interface ITTSGpuInfo {
   error?: string;
 }
 
+export type TTSProviderType = 'local' | 'colab';
+
+export interface ITTSProviderConfig {
+  provider: TTSProviderType;
+  colabUrl: string;
+}
+
 export interface ITTSStatus {
   online: boolean;
   status: 'offline' | 'starting' | 'online' | 'stopping';
   service?: string;
   port: number;
-  mode?: 'bat' | 'docker' | null;
+  mode?: 'bat' | 'docker' | 'colab' | null;
+  provider?: TTSProviderType;
+  colabUrl?: string;
   gpu?: ITTSGpuInfo | null;
   pid?: number | null;
 }

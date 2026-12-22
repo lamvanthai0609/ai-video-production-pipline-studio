@@ -4,6 +4,8 @@ import {
   getAppSettings,
   updateAppSettings,
   openFolderInExplorer,
+  getTTSConfig,
+  updateTTSConfig,
   getTTSStatus,
   startTTSService,
   stopTTSService,
@@ -20,7 +22,7 @@ import {
   clearFlowImageLogs,
 } from '../../service/api.js';
 import { queryKeys } from './queryKeys.js';
-import { IAppSettings, ITTSModelItem } from '../../interface/index.js';
+import { IAppSettings, ITTSModelItem, TTSProviderType } from '../../interface/index.js';
 
 export const useSystemStatusQuery = (options?: { refetchInterval?: number | false }) => {
   return useQuery({
@@ -67,6 +69,32 @@ export const useOpenFolderMutation = () => {
 };
 
 // TTS Microservice Hooks
+export const useTTSConfigQuery = () => {
+  return useQuery({
+    queryKey: ['tts', 'config'] as const,
+    queryFn: async () => {
+      const res = await getTTSConfig();
+      return res.data;
+    },
+  });
+};
+
+export const useUpdateTTSConfigMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { provider: TTSProviderType; colabUrl?: string }) => {
+      const res = await updateTTSConfig(payload);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tts', 'config'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.tts.status });
+      queryClient.invalidateQueries({ queryKey: queryKeys.tts.models });
+      queryClient.invalidateQueries({ queryKey: ['tts', 'speakers'] });
+    },
+  });
+};
+
 export const useTTSStatusQuery = (options?: { refetchInterval?: number | false }) => {
   return useQuery({
     queryKey: queryKeys.tts.status,

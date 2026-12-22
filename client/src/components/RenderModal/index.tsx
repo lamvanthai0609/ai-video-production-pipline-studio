@@ -12,6 +12,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAuditScenesQuery } from '../../lib/hook/queries/index.js';
+import { API_BASE_URL } from '../../lib/config/ports.js';
 
 interface RenderModalProps {
   isOpen: boolean;
@@ -69,7 +70,6 @@ export const RenderModal: React.FC<RenderModalProps> = ({
     setRenderFinished(false);
     setRenderError(null);
 
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
     const url = `${API_BASE_URL}/pipeline/${projectId}/render-slideshow`;
 
     try {

@@ -26,7 +26,12 @@ if exist "venv\Scripts\python.exe" (
     )
 )
 
-%PY_CMD% -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+if "%TTS_PORT%"=="" (
+    for /f "delims=" %%p in ('%PY_CMD% -c "import json,pathlib; p=pathlib.Path(r'..\..\ports.json'); print(json.loads(p.read_text(encoding='utf-8')).get('tts',8100) if p.exists() else 8100)"') do set "TTS_PORT=%%p"
+)
+if "%TTS_PORT%"=="" set "TTS_PORT=8100"
+
+%PY_CMD% -m uvicorn app.main:app --host 0.0.0.0 --port %TTS_PORT%
 if %ERRORLEVEL% neq 0 (
     if "%1"=="" (
         echo.
